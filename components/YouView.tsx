@@ -8,7 +8,7 @@ import { importAnvilTables } from "@/lib/programs";
 import { looksLikeCsv, parseWorkoutCsv } from "@/lib/workoutFile";
 import { stampDemos } from "@/lib/demos";
 import { offlineSavedAt, saveDemosOffline } from "@/lib/offline";
-import type { AppData, Lift, Program } from "@/lib/types";
+import type { AppData, HistoryEntry, Lift, Program } from "@/lib/types";
 import { DownloadIcon, PlusIcon, TrashIcon, UploadIcon } from "./Icons";
 import { Field, NumericInput } from "./ui";
 import { BarStrip, RepsCurve } from "./Charts";
@@ -20,6 +20,44 @@ const SAVE_TARGETS: { lift: Lift; label: string }[] = [
   { lift: "deadlift", label: "Deadlift" },
   { lift: "press", label: "Press" },
 ];
+
+function readBackupHistory(value: unknown): HistoryEntry[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+
+  return value
+    .filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === "object")
+    .flatMap((entry) => {
+      const programId = typeof entry.programId === "string" ? entry.programId : "";
+      const programName = typeof entry.programName === "string" ? entry.programName : "";
+      const finishedAt = typeof entry.finishedAt === "number" ? entry.finishedAt : NaN;
+      const durationMs = typeof entry.durationMs === "number" ? entry.durationMs : NaN;
+      const completedCount =
+        typeof entry.completedCount === "number" ? Math.max(0, Math.round(entry.completedCount)) : 0;
+      const totalCount =
+        typeof entry.totalCount === "number"
+          ? Math.max(0, Math.round(entry.totalCount))
+          : completedCount;
+
+      if (!programId || !programName || !Number.isFinite(finishedAt) || !Number.isFinite(durationMs)) {
+        return [];
+      }
+
+      return [
+        {
+          id: typeof entry.id === "string" && entry.id ? entry.id : `${programId}-${finishedAt}`,
+          programId,
+          programName,
+          finishedAt,
+          durationMs: Math.max(0, durationMs),
+          completedCount,
+          totalCount,
+          ...(typeof entry.skippedCount === "number"
+            ? { skippedCount: Math.max(0, Math.round(entry.skippedCount)) }
+            : {}),
+        },
+      ];
+    });
+}
 
 export function YouView({
   onNewWorkout,
@@ -136,6 +174,7 @@ export function YouView({
     try {
       const text = await file.text();
       let programs: Program[];
+      let importedHistory: HistoryEntry[] | undefined;
 
       if (looksLikeCsv(text)) {
         programs = parseWorkoutCsv(text);
@@ -147,6 +186,7 @@ export function YouView({
         ) {
           programs = raw.programs;
           if (raw.settings) updateSettings(raw.settings);
+          importedHistory = readBackupHistory(raw.history);
         } else {
           programs = importAnvilTables(raw);
         }
@@ -154,16 +194,20 @@ export function YouView({
 
       // Every movement gets its demo now, and the message says what was missing.
       const { programs: stamped, found, total } = stampDemos(programs);
-      replacePrograms(stamped);
+      replacePrograms(stamped, importedHistory);
 
       const demos =
         found === total
           ? "Every movement has a demo."
           : `Demos for ${found} of ${total}. Add the rest in the builder.`;
+      const restored =
+        importedHistory !== undefined
+          ? ` Restored ${importedHistory.length} logged session${importedHistory.length === 1 ? "" : "s"}.`
+          : "";
       setImportMessage(
         `Imported ${stamped.length} workout${stamped.length === 1 ? "" : "s"}, ${total} movement${
           total === 1 ? "" : "s"
-        }. ${demos}`,
+        }. ${demos}${restored}`,
       );
     } catch (error) {
       setImportError(error instanceof Error ? error.message : "Could not read that file.");

@@ -17,6 +17,7 @@ import type {
   AppSettings,
   Exercise,
   ExerciseProgress,
+  HistoryEntry,
   Lift,
   LibraryExercise,
   Program,
@@ -215,7 +216,7 @@ type AppContextValue = {
   deleteProgram: (id: string) => void;
   addLibraryExercise: (item: LibraryExercise) => void;
   removeLibraryExercise: (id: string) => void;
-  replacePrograms: (programs: Program[]) => void;
+  replacePrograms: (programs: Program[], history?: HistoryEntry[]) => void;
   resetPrograms: () => void;
   clearHistory: () => void;
   resetAll: () => void;
@@ -524,12 +525,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   const replacePrograms = useCallback(
-    (programs: Program[]) => {
+    (programs: Program[], history?: HistoryEntry[]) => {
       update((current) => ({
         ...current,
         programs,
         library: libraryFromPrograms(programs),
         session: null,
+        ...(history !== undefined ? { history } : {}),
       }));
     },
     [update],
