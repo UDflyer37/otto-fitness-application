@@ -78,10 +78,16 @@ exercise picker and a live session all show the movement itself instead of a dia
 
 ## Run locally
 
+Use Node 20.9 or newer, matching the `engines` field in `package.json`.
+
 ```bash
 npm install
 npm run dev      # http://localhost:3000
 ```
+
+No environment variables are required for local development. To exercise the
+optional AI describer locally, add the same variables listed below to
+`.env.local`; without them, the app uses the deterministic local parser.
 
 Other scripts:
 
@@ -199,11 +205,26 @@ development):
 | --- | --- |
 | `OPENLLM_ENDPOINT` + `OPENLLM_API_KEY` | OpenAI-compatible gateway endpoint and key |
 | `OPENAI_API_KEY` | Used directly against `api.openai.com` when no gateway is set |
-| `OPENLLM_MODEL` | Optional model id; defaults to `gpt-4o-mini` |
+| `OPENLLM_MODEL` or `OPENAI_MODEL` | Optional model id; defaults to `gpt-4o-mini` |
 
-Nothing else changes: the draft it returns is editable exactly like a locally parsed one. Note that
-the route is public if the deployment is public. Keep the repository and deployment private, or
-enable Vercel deployment protection, before adding a key.
+The UI posts JSON to `POST /api/describe-workout`:
+
+```json
+{
+  "text": "Tuesday squat day: 5x5 back squat at 80%",
+  "library": [{ "name": "Back squat", "sets": "5", "reps": "5", "percent": 80, "lift": "squat" }]
+}
+```
+
+The route trims the description to 1,200 characters, sanitizes the library rows, and sends only the
+first 80 exercise names to the model as hints. A successful response is normalized back to the same
+draft shape as the local parser and returned as `{ "program": ..., "source": "ai" }`; missing keys,
+network errors, bad status codes, invalid JSON or invalid exercise lists all return the local parser
+result with `"source": "local"`. Nothing else changes in the builder: the draft is editable exactly
+like a locally parsed one.
+
+The route is public if the deployment is public. Keep the deployment protected before adding a real
+key, and avoid logging request bodies because they may include a user's custom exercise library.
 
 ## Writing your own workouts
 
