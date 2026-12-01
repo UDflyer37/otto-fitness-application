@@ -215,6 +215,7 @@ type AppContextValue = {
   deleteProgram: (id: string) => void;
   addLibraryExercise: (item: LibraryExercise) => void;
   removeLibraryExercise: (id: string) => void;
+  restoreBackup: (backup: Partial<AppData>) => void;
   replacePrograms: (programs: Program[]) => void;
   resetPrograms: () => void;
   clearHistory: () => void;
@@ -523,6 +524,36 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [update],
   );
 
+  const restoreBackup = useCallback(
+    (backup: Partial<AppData>) => {
+      update((current) => {
+        const programs =
+          Array.isArray(backup.programs) ? backup.programs : current.programs;
+        const settings = backup.settings ?? current.settings;
+        const library =
+          Array.isArray(backup.library)
+            ? dedupeLibrary(backup.library)
+            : libraryFromPrograms(programs);
+
+        return {
+          ...current,
+          version: 2,
+          settings: {
+            ...DEFAULT_SETTINGS,
+            ...settings,
+            maxes: { ...DEFAULT_SETTINGS.maxes, ...(settings.maxes ?? {}) },
+            plates: Array.isArray(settings.plates) ? settings.plates : DEFAULT_SETTINGS.plates,
+          },
+          programs,
+          library,
+          history: Array.isArray(backup.history) ? backup.history : current.history,
+          session: null,
+        };
+      });
+    },
+    [update],
+  );
+
   const replacePrograms = useCallback(
     (programs: Program[]) => {
       update((current) => ({
@@ -579,6 +610,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       deleteProgram,
       addLibraryExercise,
       removeLibraryExercise,
+      restoreBackup,
       replacePrograms,
       resetPrograms,
       clearHistory,
@@ -604,6 +636,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       deleteProgram,
       addLibraryExercise,
       removeLibraryExercise,
+      restoreBackup,
       replacePrograms,
       resetPrograms,
       clearHistory,
