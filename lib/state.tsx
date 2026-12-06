@@ -215,6 +215,12 @@ type AppContextValue = {
   deleteProgram: (id: string) => void;
   addLibraryExercise: (item: LibraryExercise) => void;
   removeLibraryExercise: (id: string) => void;
+  importBackup: (payload: {
+    settings?: Partial<AppSettings>;
+    programs: Program[];
+    library?: LibraryExercise[];
+    history?: AppData["history"];
+  }) => void;
   replacePrograms: (programs: Program[]) => void;
   resetPrograms: () => void;
   clearHistory: () => void;
@@ -523,6 +529,41 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [update],
   );
 
+  const importBackup = useCallback(
+    (payload: {
+      settings?: Partial<AppSettings>;
+      programs: Program[];
+      library?: LibraryExercise[];
+      history?: AppData["history"];
+    }) => {
+      update((current) => {
+        const settings = payload.settings
+          ? {
+              ...current.settings,
+              ...payload.settings,
+              maxes: { ...current.settings.maxes, ...(payload.settings.maxes ?? {}) },
+              plates: Array.isArray(payload.settings.plates)
+                ? payload.settings.plates
+                : current.settings.plates,
+            }
+          : current.settings;
+        const library = Array.isArray(payload.library)
+          ? dedupeLibrary([...payload.library, ...libraryFromPrograms(payload.programs)])
+          : libraryFromPrograms(payload.programs);
+
+        return {
+          ...current,
+          settings,
+          programs: payload.programs,
+          library,
+          history: Array.isArray(payload.history) ? payload.history : current.history,
+          session: null,
+        };
+      });
+    },
+    [update],
+  );
+
   const replacePrograms = useCallback(
     (programs: Program[]) => {
       update((current) => ({
@@ -579,6 +620,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       deleteProgram,
       addLibraryExercise,
       removeLibraryExercise,
+      importBackup,
       replacePrograms,
       resetPrograms,
       clearHistory,
@@ -604,6 +646,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       deleteProgram,
       addLibraryExercise,
       removeLibraryExercise,
+      importBackup,
       replacePrograms,
       resetPrograms,
       clearHistory,
