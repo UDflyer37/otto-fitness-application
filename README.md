@@ -92,6 +92,25 @@ npm run icons       # regenerate PWA icons in public/icons
 npm run moves       # re-fetch movement demo frames into public/moves (needs macOS sips)
 ```
 
+## Developer operations
+
+- **Node**: use Node 20.9 or newer (`package.json` enforces this) before running the scripts above.
+- **Saved state**: app data is hydrated client-side from `localStorage` key `otto-fitness.v1`
+  (`lib/state.tsx`). Bad or missing JSON falls back to the built-in defaults, and blocked storage
+  keeps the session working in memory only. Use the in-app export before replacing programs or
+  clearing that key while debugging.
+- **Offline testing**: `components/ServiceWorker.tsx` registers `public/sw.js` only in production
+  builds, so `next dev` will not warm offline caches. To test the worker locally, run
+  `npm run build && npm run start`, visit the app once online, then test with the network disabled.
+  The **Save demos for offline** flow sends every `/moves` frame to the worker through
+  `lib/offline.ts`; if it says offline saving is unavailable, you are usually in `next dev` or the
+  worker has not finished registering.
+- **AI describer**: `POST /api/describe-workout` works without environment variables by using the
+  deterministic parser in `lib/parseWorkout.ts`. With `OPENLLM_ENDPOINT` + `OPENLLM_API_KEY`, or
+  `OPENAI_API_KEY`, it tries the model path, caps the prompt at 1200 characters, validates the JSON
+  reply, and falls back to the local parser on missing config, network failure, timeout or invalid
+  output.
+
 ## Deploy to Vercel
 
 Production lives at **https://otto-fitness.vercel.app**, in the `otto-fitness` project on the
