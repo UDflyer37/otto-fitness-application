@@ -215,7 +215,7 @@ type AppContextValue = {
   deleteProgram: (id: string) => void;
   addLibraryExercise: (item: LibraryExercise) => void;
   removeLibraryExercise: (id: string) => void;
-  replacePrograms: (programs: Program[]) => void;
+  replacePrograms: (programs: Program[], history?: AppData["history"]) => void;
   resetPrograms: () => void;
   clearHistory: () => void;
   resetAll: () => void;
@@ -524,12 +524,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   const replacePrograms = useCallback(
-    (programs: Program[]) => {
+    (programs: Program[], history?: AppData["history"]) => {
       update((current) => ({
         ...current,
         programs,
         library: libraryFromPrograms(programs),
         session: null,
+        history: history ?? current.history,
       }));
     },
     [update],
