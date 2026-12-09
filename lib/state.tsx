@@ -124,12 +124,7 @@ function loadData(): AppData {
 
     return {
       version: 2,
-      settings: {
-        ...DEFAULT_SETTINGS,
-        ...settings,
-        maxes: { ...DEFAULT_SETTINGS.maxes, ...(settings.maxes ?? {}) },
-        plates: Array.isArray(settings.plates) ? settings.plates : DEFAULT_SETTINGS.plates,
-      },
+      settings: normalizeSettings(settings),
       programs: retitled,
       library: library.map((item) => ({ ...item, name: retitle(item.name) })),
       session: migrateSession(parsed.session),
@@ -215,6 +210,12 @@ type AppContextValue = {
   deleteProgram: (id: string) => void;
   addLibraryExercise: (item: LibraryExercise) => void;
   removeLibraryExercise: (id: string) => void;
+  restoreBackup: (backup: {
+    settings?: Partial<AppSettings>;
+    programs: Program[];
+    library?: LibraryExercise[];
+    history?: AppData["history"];
+  }) => void;
   replacePrograms: (programs: Program[]) => void;
   resetPrograms: () => void;
   clearHistory: () => void;
@@ -246,6 +247,15 @@ function withLibrary(data: AppData, exercises: Exercise[]): LibraryExercise[] {
 
   if (!additions.length) return data.library;
   return [...data.library, ...additions].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function normalizeSettings(settings: Partial<AppSettings> | undefined): AppSettings {
+  return {
+    ...DEFAULT_SETTINGS,
+    ...(settings ?? {}),
+    maxes: { ...DEFAULT_SETTINGS.maxes, ...(settings?.maxes ?? {}) },
+    plates: Array.isArray(settings?.plates) ? settings.plates : DEFAULT_SETTINGS.plates,
+  };
 }
 
 export function AppProvider({ children }: { children: ReactNode }) {
@@ -523,6 +533,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [update],
   );
 
+  const restoreBackup = useCallback(
+    (backup: {
+      settings?: Partial<AppSettings>;
+      programs: Program[];
+      library?: LibraryExercise[];
+      history?: AppData["history"];
+    }) => {
+      update((current) => ({
+        ...current,
+        settings: normalizeSettings(backup.settings),
+        programs: backup.programs,
+        library: backup.library?.length
+          ? dedupeLibrary(backup.library)
+          : libraryFromPrograms(backup.programs),
+        history: backup.history ?? [],
+        session: null,
+      }));
+    },
+    [update],
+  );
+
   const replacePrograms = useCallback(
     (programs: Program[]) => {
       update((current) => ({
@@ -579,6 +610,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       deleteProgram,
       addLibraryExercise,
       removeLibraryExercise,
+      restoreBackup,
       replacePrograms,
       resetPrograms,
       clearHistory,
@@ -604,6 +636,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       deleteProgram,
       addLibraryExercise,
       removeLibraryExercise,
+      restoreBackup,
       replacePrograms,
       resetPrograms,
       clearHistory,
