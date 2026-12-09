@@ -8,7 +8,7 @@ import { importAnvilTables } from "@/lib/programs";
 import { looksLikeCsv, parseWorkoutCsv } from "@/lib/workoutFile";
 import { stampDemos } from "@/lib/demos";
 import { offlineSavedAt, saveDemosOffline } from "@/lib/offline";
-import type { AppData, Lift, Program } from "@/lib/types";
+import type { AppData, AppSettings, HistoryEntry, LibraryExercise, Lift, Program } from "@/lib/types";
 import { DownloadIcon, PlusIcon, TrashIcon, UploadIcon } from "./Icons";
 import { Field, NumericInput } from "./ui";
 import { BarStrip, RepsCurve } from "./Charts";
@@ -20,6 +20,84 @@ const SAVE_TARGETS: { lift: Lift; label: string }[] = [
   { lift: "deadlift", label: "Deadlift" },
   { lift: "press", label: "Press" },
 ];
+
+const LIFTS: Lift[] = ["squat", "bench", "deadlift", "press"];
+
+function isLift(value: unknown): value is Lift {
+  return LIFTS.includes(value as Lift);
+}
+
+function isProgramList(value: unknown): value is Program[] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every(
+      (program) =>
+        Boolean(program) &&
+        typeof program === "object" &&
+        typeof (program as Program).id === "string" &&
+        typeof (program as Program).name === "string" &&
+        Array.isArray((program as Program).tags) &&
+        Array.isArray((program as Program).exercises),
+    )
+  );
+}
+
+function readLibrary(value: unknown): LibraryExercise[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+
+  const library: LibraryExercise[] = [];
+  value.forEach((item, index) => {
+    if (!item || typeof item !== "object") return;
+    const entry = item as Record<string, unknown>;
+    const name = typeof entry.name === "string" ? entry.name.trim() : "";
+    if (!name) return;
+    library.push({
+      id: typeof entry.id === "string" && entry.id ? entry.id : `imported-library-${index}`,
+      name,
+      sets: typeof entry.sets === "string" && entry.sets ? entry.sets : "3",
+      reps: typeof entry.reps === "string" && entry.reps ? entry.reps : "8",
+      percent: typeof entry.percent === "number" && Number.isFinite(entry.percent) ? entry.percent : null,
+      lift: isLift(entry.lift) ? entry.lift : null,
+      notes: typeof entry.notes === "string" ? entry.notes : undefined,
+      demo: typeof entry.demo === "string" ? entry.demo : null,
+    });
+  });
+
+  return library.length ? library : undefined;
+}
+
+function readHistory(value: unknown): HistoryEntry[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+
+  const history: HistoryEntry[] = [];
+  value.forEach((item, index) => {
+    if (!item || typeof item !== "object") return;
+    const entry = item as Record<string, unknown>;
+    const programName = typeof entry.programName === "string" ? entry.programName.trim() : "";
+    if (!programName) return;
+    history.push({
+      id: typeof entry.id === "string" && entry.id ? entry.id : `imported-history-${index}`,
+      programId: typeof entry.programId === "string" ? entry.programId : "",
+      programName,
+      finishedAt: typeof entry.finishedAt === "number" ? entry.finishedAt : Date.now(),
+      durationMs: typeof entry.durationMs === "number" ? entry.durationMs : 0,
+      completedCount: typeof entry.completedCount === "number" ? entry.completedCount : 0,
+      totalCount: typeof entry.totalCount === "number" ? entry.totalCount : 0,
+      skippedCount: typeof entry.skippedCount === "number" ? entry.skippedCount : 0,
+    });
+  });
+
+  return history.length ? history : undefined;
+}
+
+function readSettings(value: unknown): Partial<AppSettings> | undefined {
+  return Boolean(value) && typeof value === "object" ? (value as Partial<AppSettings>) : undefined;
+}
+
+function isOttoBackup(raw: Partial<AppData> & { app?: unknown }) {
+  return raw.app === "Otto Fitness" || Array.isArray(raw.history) || Array.isArray(raw.library);
+}
 
 export function YouView({
   onNewWorkout,
@@ -34,6 +112,7 @@ export function YouView({
     setMax,
     deleteProgram,
     replacePrograms,
+    restoreBackup,
     resetPrograms,
     clearHistory,
     resetAll,
@@ -115,6 +194,7 @@ export function YouView({
       exportedAt: new Date().toISOString(),
       settings: data.settings,
       programs: data.programs,
+      library: data.library,
       history: data.history,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
@@ -136,17 +216,29 @@ export function YouView({
     try {
       const text = await file.text();
       let programs: Program[];
+      let restoredBackup = false;
 
       if (looksLikeCsv(text)) {
         programs = parseWorkoutCsv(text);
       } else {
-        const raw = JSON.parse(text) as Partial<AppData> & { programs?: Program[] };
-        if (
-          Array.isArray(raw.programs) &&
-          raw.programs.every((program) => Array.isArray(program.exercises))
-        ) {
+        const raw = JSON.parse(text) as Partial<AppData> & { app?: unknown; programs?: unknown };
+        const importedSettings = readSettings(raw.settings);
+        if (isProgramList(raw.programs)) {
           programs = raw.programs;
-          if (raw.settings) updateSettings(raw.settings);
+          if (isOttoBackup(raw)) {
+            const { programs: stamped } = stampDemos(programs);
+            restoreBackup({
+              settings: importedSettings,
+              programs: stamped,
+              library: readLibrary(raw.library),
+              history: readHistory(raw.history),
+            });
+            restoredBackup = true;
+          } else if (importedSettings) {
+            updateSettings(importedSettings);
+          }
+        } else if (Array.isArray(raw.programs)) {
+          throw new Error("That backup does not contain any workouts.");
         } else {
           programs = importAnvilTables(raw);
         }
@@ -154,7 +246,7 @@ export function YouView({
 
       // Every movement gets its demo now, and the message says what was missing.
       const { programs: stamped, found, total } = stampDemos(programs);
-      replacePrograms(stamped);
+      if (!restoredBackup) replacePrograms(stamped);
 
       const demos =
         found === total
