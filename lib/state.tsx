@@ -17,6 +17,7 @@ import type {
   AppSettings,
   Exercise,
   ExerciseProgress,
+  HistoryEntry,
   Lift,
   LibraryExercise,
   Program,
@@ -80,6 +81,72 @@ function dedupeLibrary(items: LibraryExercise[]): LibraryExercise[] {
   return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
+function mergeSettings(settings: Partial<AppSettings> | undefined): AppSettings {
+  return {
+    ...DEFAULT_SETTINGS,
+    ...(settings ?? {}),
+    maxes: { ...DEFAULT_SETTINGS.maxes, ...(settings?.maxes ?? {}) },
+    plates: Array.isArray(settings?.plates) ? settings.plates : DEFAULT_SETTINGS.plates,
+  };
+}
+
+function readLift(value: unknown): Lift | null {
+  return value === "squat" || value === "bench" || value === "deadlift" || value === "press"
+    ? value
+    : null;
+}
+
+function readLibraryItems(value: unknown, programs: Program[]): LibraryExercise[] {
+  if (!Array.isArray(value) || !value.length) return libraryFromPrograms(programs);
+  const library = dedupeLibrary(
+    value
+      .filter((item): item is Partial<LibraryExercise> => Boolean(item) && typeof item === "object")
+      .map((item) => ({
+        id: typeof item.id === "string" ? item.id : `${item.name ?? "exercise"}-lib`,
+        name: typeof item.name === "string" ? item.name : "",
+        sets: typeof item.sets === "string" ? item.sets : "3",
+        reps: typeof item.reps === "string" ? item.reps : "8",
+        percent: typeof item.percent === "number" ? item.percent : null,
+        lift: readLift(item.lift),
+        notes: typeof item.notes === "string" ? item.notes : undefined,
+        demo: typeof item.demo === "string" ? item.demo : null,
+      }))
+      .filter((item) => item.name),
+  );
+  return library.length ? library : libraryFromPrograms(programs);
+}
+
+function readHistory(value: unknown): HistoryEntry[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((item): item is Partial<HistoryEntry> => Boolean(item) && typeof item === "object")
+    .map((item) => ({
+      id: typeof item.id === "string" ? item.id : String(item.finishedAt ?? Date.now()),
+      programId: typeof item.programId === "string" ? item.programId : "",
+      programName: typeof item.programName === "string" ? item.programName : "Workout",
+      finishedAt:
+        typeof item.finishedAt === "number" && Number.isFinite(item.finishedAt)
+          ? item.finishedAt
+          : Date.now(),
+      durationMs:
+        typeof item.durationMs === "number" && Number.isFinite(item.durationMs)
+          ? item.durationMs
+          : 0,
+      completedCount:
+        typeof item.completedCount === "number" && Number.isFinite(item.completedCount)
+          ? item.completedCount
+          : 0,
+      totalCount:
+        typeof item.totalCount === "number" && Number.isFinite(item.totalCount)
+          ? item.totalCount
+          : 0,
+      skippedCount:
+        typeof item.skippedCount === "number" && Number.isFinite(item.skippedCount)
+          ? item.skippedCount
+          : undefined,
+    }));
+}
+
 /**
  * Saves written before the copy pass used a dash separator between a program and
  * its stage ("Squatober <sep> W1D1", "Back Squat <sep> T1"). Retitle them on load
@@ -104,14 +171,12 @@ function loadData(): AppData {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_DATA;
     const parsed = JSON.parse(raw) as Partial<AppData> & { session?: unknown };
-    const settings = parsed.settings ?? DEFAULT_SETTINGS;
+    const settings = mergeSettings(parsed.settings);
     const programs =
       Array.isArray(parsed.programs) && parsed.programs.length ? parsed.programs : DEFAULT_PROGRAMS;
 
     const library =
-      Array.isArray(parsed.library) && parsed.library.length
-        ? dedupeLibrary(parsed.library)
-        : libraryFromPrograms(programs);
+      readLibraryItems(parsed.library, programs);
 
     const retitled = programs.map((program) => ({
       ...program,
@@ -124,18 +189,14 @@ function loadData(): AppData {
 
     return {
       version: 2,
-      settings: {
-        ...DEFAULT_SETTINGS,
-        ...settings,
-        maxes: { ...DEFAULT_SETTINGS.maxes, ...(settings.maxes ?? {}) },
-        plates: Array.isArray(settings.plates) ? settings.plates : DEFAULT_SETTINGS.plates,
-      },
+      settings,
       programs: retitled,
       library: library.map((item) => ({ ...item, name: retitle(item.name) })),
       session: migrateSession(parsed.session),
-      history: Array.isArray(parsed.history)
-        ? parsed.history.map((entry) => ({ ...entry, programName: retitle(entry.programName) }))
-        : [],
+      history: readHistory(parsed.history).map((entry) => ({
+        ...entry,
+        programName: retitle(entry.programName),
+      })),
     };
   } catch {
     return DEFAULT_DATA;
@@ -216,6 +277,12 @@ type AppContextValue = {
   addLibraryExercise: (item: LibraryExercise) => void;
   removeLibraryExercise: (id: string) => void;
   replacePrograms: (programs: Program[]) => void;
+  restoreBackup: (backup: {
+    settings?: Partial<AppSettings>;
+    programs: Program[];
+    library?: unknown;
+    history?: unknown;
+  }) => void;
   resetPrograms: () => void;
   clearHistory: () => void;
   resetAll: () => void;
@@ -535,6 +602,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [update],
   );
 
+  const restoreBackup = useCallback(
+    (backup: {
+      settings?: Partial<AppSettings>;
+      programs: Program[];
+      library?: unknown;
+      history?: unknown;
+    }) => {
+      update((current) => ({
+        ...current,
+        settings: mergeSettings(backup.settings),
+        programs: backup.programs,
+        library: readLibraryItems(backup.library, backup.programs),
+        history: readHistory(backup.history),
+        session: null,
+      }));
+    },
+    [update],
+  );
+
   const resetPrograms = useCallback(() => {
     update((current) => ({
       ...current,
@@ -580,6 +666,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       addLibraryExercise,
       removeLibraryExercise,
       replacePrograms,
+      restoreBackup,
       resetPrograms,
       clearHistory,
       resetAll,
@@ -605,6 +692,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       addLibraryExercise,
       removeLibraryExercise,
       replacePrograms,
+      restoreBackup,
       resetPrograms,
       clearHistory,
       resetAll,

@@ -34,6 +34,7 @@ export function YouView({
     setMax,
     deleteProgram,
     replacePrograms,
+    restoreBackup,
     resetPrograms,
     clearHistory,
     resetAll,
@@ -115,6 +116,7 @@ export function YouView({
       exportedAt: new Date().toISOString(),
       settings: data.settings,
       programs: data.programs,
+      library: data.library,
       history: data.history,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
@@ -140,12 +142,34 @@ export function YouView({
       if (looksLikeCsv(text)) {
         programs = parseWorkoutCsv(text);
       } else {
-        const raw = JSON.parse(text) as Partial<AppData> & { programs?: Program[] };
+        const raw = JSON.parse(text) as Partial<AppData> & { app?: unknown; programs?: Program[] };
         if (
           Array.isArray(raw.programs) &&
           raw.programs.every((program) => Array.isArray(program.exercises))
         ) {
           programs = raw.programs;
+          const isBackup =
+            raw.app === "Otto Fitness" || Array.isArray(raw.history) || Array.isArray(raw.library);
+          const { programs: stamped, found, total } = stampDemos(programs);
+          if (isBackup) {
+            restoreBackup({
+              settings: raw.settings,
+              programs: stamped,
+              library: raw.library,
+              history: raw.history,
+            });
+            const demos =
+              found === total
+                ? "Every movement has a demo."
+                : `Demos for ${found} of ${total}. Add the rest in the builder.`;
+            const historyCount = Array.isArray(raw.history) ? raw.history.length : 0;
+            setImportMessage(
+              `Restored ${stamped.length} workout${stamped.length === 1 ? "" : "s"}, ${total} movement${
+                total === 1 ? "" : "s"
+              } and ${historyCount} history entr${historyCount === 1 ? "y" : "ies"}. ${demos}`,
+            );
+            return;
+          }
           if (raw.settings) updateSettings(raw.settings);
         } else {
           programs = importAnvilTables(raw);
