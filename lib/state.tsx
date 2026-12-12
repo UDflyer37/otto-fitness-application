@@ -80,6 +80,28 @@ function dedupeLibrary(items: LibraryExercise[]): LibraryExercise[] {
   return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
+const VALID_LIFTS: Lift[] = ["squat", "bench", "deadlift", "press"];
+
+function libraryFromBackup(items: unknown, programs: Program[]) {
+  if (!Array.isArray(items) || !items.length) return libraryFromPrograms(programs);
+
+  const cleaned = items
+    .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
+    .map((item) => ({
+      id: typeof item.id === "string" ? item.id : `${String(item.name ?? "exercise")}-lib`,
+      name: typeof item.name === "string" ? item.name : "",
+      sets: typeof item.sets === "string" ? item.sets : "3",
+      reps: typeof item.reps === "string" ? item.reps : "8",
+      percent: typeof item.percent === "number" && Number.isFinite(item.percent) ? item.percent : null,
+      lift: VALID_LIFTS.includes(item.lift as Lift) ? (item.lift as Lift) : null,
+      notes: typeof item.notes === "string" ? item.notes : undefined,
+      demo: typeof item.demo === "string" ? item.demo : null,
+    }))
+    .filter((item) => item.name.trim());
+
+  return cleaned.length ? dedupeLibrary(cleaned) : libraryFromPrograms(programs);
+}
+
 /**
  * Saves written before the copy pass used a dash separator between a program and
  * its stage ("Squatober <sep> W1D1", "Back Squat <sep> T1"). Retitle them on load
@@ -215,6 +237,7 @@ type AppContextValue = {
   deleteProgram: (id: string) => void;
   addLibraryExercise: (item: LibraryExercise) => void;
   removeLibraryExercise: (id: string) => void;
+  restoreBackup: (backup: Partial<AppData> & { programs: Program[] }) => void;
   replacePrograms: (programs: Program[]) => void;
   resetPrograms: () => void;
   clearHistory: () => void;
@@ -523,6 +546,29 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [update],
   );
 
+  const restoreBackup = useCallback(
+    (backup: Partial<AppData> & { programs: Program[] }) => {
+      update((current) => ({
+        ...current,
+        settings: backup.settings
+          ? {
+              ...DEFAULT_SETTINGS,
+              ...backup.settings,
+              maxes: { ...DEFAULT_SETTINGS.maxes, ...(backup.settings.maxes ?? {}) },
+              plates: Array.isArray(backup.settings.plates)
+                ? backup.settings.plates
+                : DEFAULT_SETTINGS.plates,
+            }
+          : current.settings,
+        programs: backup.programs,
+        library: libraryFromBackup(backup.library, backup.programs),
+        history: Array.isArray(backup.history) ? backup.history : current.history,
+        session: backup.session === undefined ? null : migrateSession(backup.session),
+      }));
+    },
+    [update],
+  );
+
   const replacePrograms = useCallback(
     (programs: Program[]) => {
       update((current) => ({
@@ -579,6 +625,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       deleteProgram,
       addLibraryExercise,
       removeLibraryExercise,
+      restoreBackup,
       replacePrograms,
       resetPrograms,
       clearHistory,
@@ -604,6 +651,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       deleteProgram,
       addLibraryExercise,
       removeLibraryExercise,
+      restoreBackup,
       replacePrograms,
       resetPrograms,
       clearHistory,
