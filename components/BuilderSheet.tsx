@@ -229,7 +229,7 @@ export function BuilderSheet({
     });
   };
 
-  const applyDraft = (parsed: DraftProgram, source: "ai" | "local") => {
+  const applyDraft = (parsed: DraftProgram) => {
     if (!parsed.exercises.length) {
       setMessage("Couldn't find movements in that. Name a body part or say it like “3x10 bench press at 70%”.");
       return;
@@ -242,11 +242,7 @@ export function BuilderSheet({
       })),
     );
     if (!name.trim() && parsed.name) setName(parsed.name);
-    setMessage(
-      source === "ai"
-        ? `AI built ${parsed.exercises.length} movements. Check the sets and percentages below.`
-        : `Read ${parsed.exercises.length} movements. Check sets, reps and percentages below.`,
-    );
+    setMessage(`Read ${parsed.exercises.length} movements. Check sets, reps and percentages below.`);
     setTab("compose");
     window.setTimeout(
       () => draftSection.current?.scrollIntoView({ block: "start", behavior: "smooth" }),
@@ -264,7 +260,6 @@ export function BuilderSheet({
     setMessage(null);
 
     let parsed: DraftProgram | null = null;
-    let source: "ai" | "local" = "local";
 
     try {
       const response = await fetch("/api/describe-workout", {
@@ -275,11 +270,9 @@ export function BuilderSheet({
       if (response.ok) {
         const payload = (await response.json()) as {
           program?: DraftProgram;
-          source?: "ai" | "local";
         };
         if (payload.program?.exercises?.length) {
           parsed = payload.program;
-          source = payload.source === "ai" ? "ai" : "local";
         }
       }
     } catch {
@@ -289,7 +282,7 @@ export function BuilderSheet({
     if (!parsed) parsed = parseWorkoutDescription(text, data.library);
 
     setReading(false);
-    applyDraft(parsed, source);
+    applyDraft(parsed);
   };
 
   const listen = () => {

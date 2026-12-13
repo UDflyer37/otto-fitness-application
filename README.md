@@ -33,8 +33,6 @@ kept in [`legacy-anvil/`](legacy-anvil) for reference.
   dictated), or copy any saved workout and edit the copy. The describer understands sets, reps and
   percentages, and also intent: “destroy my legs, let's hit the smith machine” becomes a leg day led
   by Smith-machine movements. Every field stays editable before saving.
-- **Optional AI describer**: with an API key configured, the same description is handed to a model
-  for a written session; without one, the deterministic parser does the work on-device.
 - **Plate calculator**: enter a training max and a percentage to get the closest achievable weight
   and the exact plates for each side, with a "short by" warning when your rack can't hit it exactly.
   With the 90% working max switched on there is no percentage step: the working max is the load.
@@ -114,9 +112,8 @@ npx vercel --prod --scope alexander-ottos-projects --project otto-fitness
 ```
 
 No environment variables are required. Everything runs in the browser, and state is stored per
-device. The optional AI describer below is the one feature that uses a key; add
-`OPENAI_API_KEY` (or `OPENLLM_ENDPOINT` plus `OPENLLM_API_KEY`) in **Project → Settings →
-Environment Variables** and redeploy. Without a key the route falls back to the on-device parser.
+device. The workout describer uses the deterministic parser; do not configure a server-side model
+key for the public deployment.
 
 ### Installing on iPhone
 
@@ -131,7 +128,7 @@ in `next dev`, where the worker would fight hot reload) and caches:
 - the document and manifest, network first with the last copy as the fallback
 - `/_next/static`, cache first, which is safe because those names are content hashed
 - `/moves`, cache first, filled as you look at movements
-- `/api`, never touched, so the optional describer always goes to the network
+- `/api`, never touched, so parsing requests are never served from cache
 
 The first online visit saves the shell, so the app opens and works with no connection. Movement
 demos are larger (328 frames, about 9 MB), so they are downloaded on request: **You → Programs &
@@ -184,26 +181,6 @@ rows are numbered in ember, and tapping any link inside a group splits the group
 In the session the group gets its own letter, a bracket down the left edge, and a line saying to
 alternate the movements and rest after the last. Both members stay expanded with their own set
 squares, because that is the order you actually do them in.
-
-## Optional: AI describer
-
-With an API key set, **Turn it into a workout** sends the description to a model instead, and falls
-back to the on-device parser whenever the key is missing, the request fails or the reply doesn't
-validate. The key is only ever read server-side, in
-[`app/api/describe-workout/route.ts`](app/api/describe-workout/route.ts).
-
-Set either pair in Vercel → Project → Settings → Environment Variables (and in `.env.local` for
-development):
-
-| Variable | Purpose |
-| --- | --- |
-| `OPENLLM_ENDPOINT` + `OPENLLM_API_KEY` | OpenAI-compatible gateway endpoint and key |
-| `OPENAI_API_KEY` | Used directly against `api.openai.com` when no gateway is set |
-| `OPENLLM_MODEL` | Optional model id; defaults to `gpt-4o-mini` |
-
-Nothing else changes: the draft it returns is editable exactly like a locally parsed one. Note that
-the route is public if the deployment is public. Keep the repository and deployment private, or
-enable Vercel deployment protection, before adding a key.
 
 ## Writing your own workouts
 
@@ -265,14 +242,14 @@ in the You tab brings this library back at any time.
 | Tabs for Plate Calc / Weight Calc / Workout | Bottom tab bar (Train / Plates / You) + program screen |
 | Timer in the navbar | Session stopwatch with pause/resume, persisted across reloads |
 | Feedback emailed from the server | `mailto:` link |
-| AI workout generator (hidden/beta) | On-device describer + voice input by default; optional model when a key is set |
+| AI workout generator (hidden/beta) | Deterministic describer + voice input, with every draft editable before saving |
 | Checkbox per exercise | Per-set counting, notes, swaps, skip, plate drawer |
 
 ## Structure
 
 ```
 app/            layout (fonts, metadata), page, global styles, manifest, icons,
-                api/describe-workout (optional AI parsing route)
+                api/describe-workout (deterministic parsing route)
 components/     AppShell, HomeView, ProgramScreen, PlatesView, YouView,
                 BuilderSheet, PlateDrawer, ExerciseDemo, Brand, PlateStack, Charts,
                 ServiceWorker, motion, Icons, UI primitives
