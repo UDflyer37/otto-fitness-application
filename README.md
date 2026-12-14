@@ -78,6 +78,8 @@ exercise picker and a live session all show the movement itself instead of a dia
 
 ## Run locally
 
+Use Node 20.9 or newer, matching the `engines` field in `package.json`.
+
 ```bash
 npm install
 npm run dev      # http://localhost:3000
@@ -91,6 +93,29 @@ npm run typecheck   # tsc --noEmit
 npm run icons       # regenerate PWA icons in public/icons
 npm run moves       # re-fetch movement demo frames into public/moves (needs macOS sips)
 ```
+
+## Developer operations
+
+- **Saved state**: app data hydrates client-side from `localStorage` key `otto-fitness.v1`
+  (`lib/state.tsx`). Invalid or missing JSON falls back to built-in programs, settings and an empty
+  history; blocked storage keeps the app usable in memory only. The in-progress session is saved
+  with the same data and, while the timer is running, is refreshed every 15 seconds so reloads do
+  not lose the last few minutes of work.
+- **Backup and import lifecycle**: **Export backup (JSON)** writes settings, programs and history
+  from the current browser. Import accepts CSV, the app's own JSON shape, or the original Anvil
+  `workouts` + `workout_details` JSON tables. Imported files replace the program list, rebuild the
+  exercise library from those programs, clear any active session, and match movement demos from
+  names. App JSON also applies saved settings; it does not replace the current browser's history.
+  Keep the exported file if you need a record of previous sessions before changing devices.
+- **Offline testing**: `components/ServiceWorker.tsx` registers `public/sw.js` only outside
+  `next dev`. To test the worker locally, run `npm run build && npm run start`, visit the app once
+  online, then disable the network. The **Save demos for offline** flow sends every `/moves` frame
+  to the worker through `lib/offline.ts`; unavailable offline saving usually means the worker has
+  not registered yet or the browser does not support service workers.
+- **AI describer**: `POST /api/describe-workout` always has a deterministic fallback in
+  `lib/parseWorkout.ts`. With model credentials configured it trims descriptions to 1,200
+  characters, sends at most 80 exercise names as hints, validates the JSON response back into the
+  local draft shape, and falls back on missing config, non-OK responses, invalid JSON or timeout.
 
 ## Deploy to Vercel
 
@@ -199,11 +224,26 @@ development):
 | --- | --- |
 | `OPENLLM_ENDPOINT` + `OPENLLM_API_KEY` | OpenAI-compatible gateway endpoint and key |
 | `OPENAI_API_KEY` | Used directly against `api.openai.com` when no gateway is set |
-| `OPENLLM_MODEL` | Optional model id; defaults to `gpt-4o-mini` |
+| `OPENLLM_MODEL` or `OPENAI_MODEL` | Optional model id; defaults to `gpt-4o-mini` |
 
-Nothing else changes: the draft it returns is editable exactly like a locally parsed one. Note that
-the route is public if the deployment is public. Keep the repository and deployment private, or
-enable Vercel deployment protection, before adding a key.
+The client posts JSON to `POST /api/describe-workout`:
+
+```json
+{
+  "text": "Tuesday squat day: 5x5 back squat at 80%",
+  "library": [{ "name": "Back squat", "sets": "5", "reps": "5", "percent": 80, "lift": "squat" }]
+}
+```
+
+The route trims the description to 1,200 characters, sanitizes the exercise library, sends only the
+first 80 exercise names to the model as hints, and times out after 20 seconds. A successful model
+reply is normalized back into the same draft shape as the local parser and returned as
+`{ "program": ..., "source": "ai" }`; missing keys, network errors, bad status codes, invalid JSON
+or unusable exercise lists return the local parser result with `"source": "local"`. Nothing else
+changes in the builder: the draft is editable exactly like a locally parsed one.
+
+The route is public if the deployment is public. Keep the deployment protected before adding a real
+key, and avoid logging request bodies because they may include a user's custom exercise library.
 
 ## Writing your own workouts
 
@@ -224,8 +264,8 @@ included; delete them and write your own.
 
 Only `workout` and `exercise` are required. A movement demo is looked up from the name the moment a
 workout or exercise is added, and the import reports how many movements it found footage for. On
-import, a CSV file replaces the current program list and rebuilds the exercise library from it;
-**Export backup (JSON)** keeps a copy of everything including history first.
+import, CSV and JSON files replace the current program list and rebuild the exercise library from
+it; **Export backup (JSON)** keeps a copy of everything including history first.
 
 JSON is still accepted, both the app's own export and the flat table shape the original Anvil
 export produced (`workouts` and `workout_details`), which is mapped by `importAnvilTables` in
