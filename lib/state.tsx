@@ -17,6 +17,7 @@ import type {
   AppSettings,
   Exercise,
   ExerciseProgress,
+  HistoryEntry,
   Lift,
   LibraryExercise,
   Program,
@@ -216,6 +217,12 @@ type AppContextValue = {
   addLibraryExercise: (item: LibraryExercise) => void;
   removeLibraryExercise: (id: string) => void;
   replacePrograms: (programs: Program[]) => void;
+  restoreBackup: (backup: {
+    programs: Program[];
+    settings?: Partial<AppSettings>;
+    library?: LibraryExercise[];
+    history?: HistoryEntry[];
+  }) => void;
   resetPrograms: () => void;
   clearHistory: () => void;
   resetAll: () => void;
@@ -246,6 +253,16 @@ function withLibrary(data: AppData, exercises: Exercise[]): LibraryExercise[] {
 
   if (!additions.length) return data.library;
   return [...data.library, ...additions].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function restoreSettings(current: AppSettings, incoming?: Partial<AppSettings>): AppSettings {
+  if (!incoming || typeof incoming !== "object") return current;
+  return {
+    ...current,
+    ...incoming,
+    maxes: { ...current.maxes, ...(incoming.maxes ?? {}) },
+    plates: Array.isArray(incoming.plates) ? incoming.plates : current.plates,
+  };
 }
 
 export function AppProvider({ children }: { children: ReactNode }) {
@@ -535,6 +552,31 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [update],
   );
 
+  const restoreBackup = useCallback(
+    (backup: {
+      programs: Program[];
+      settings?: Partial<AppSettings>;
+      library?: LibraryExercise[];
+      history?: HistoryEntry[];
+    }) => {
+      update((current) => {
+        const library = backup.library?.length
+          ? dedupeLibrary([...backup.library, ...libraryFromPrograms(backup.programs)])
+          : libraryFromPrograms(backup.programs);
+
+        return {
+          ...current,
+          settings: restoreSettings(current.settings, backup.settings),
+          programs: backup.programs,
+          library,
+          history: Array.isArray(backup.history) ? backup.history.slice(0, 50) : current.history,
+          session: null,
+        };
+      });
+    },
+    [update],
+  );
+
   const resetPrograms = useCallback(() => {
     update((current) => ({
       ...current,
@@ -580,6 +622,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       addLibraryExercise,
       removeLibraryExercise,
       replacePrograms,
+      restoreBackup,
       resetPrograms,
       clearHistory,
       resetAll,
@@ -605,6 +648,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       addLibraryExercise,
       removeLibraryExercise,
       replacePrograms,
+      restoreBackup,
       resetPrograms,
       clearHistory,
       resetAll,

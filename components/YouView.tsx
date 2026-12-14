@@ -34,10 +34,10 @@ export function YouView({
     setMax,
     deleteProgram,
     replacePrograms,
+    restoreBackup,
     resetPrograms,
     clearHistory,
     resetAll,
-    updateSettings,
   } = useApp();
   const [showAllWorkouts, setShowAllWorkouts] = useState(false);
   const [weight, setWeight] = useState<number | null>(null);
@@ -116,6 +116,7 @@ export function YouView({
       settings: data.settings,
       programs: data.programs,
       history: data.history,
+      library: data.library,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -136,6 +137,7 @@ export function YouView({
     try {
       const text = await file.text();
       let programs: Program[];
+      let backup: Partial<AppData> | null = null;
 
       if (looksLikeCsv(text)) {
         programs = parseWorkoutCsv(text);
@@ -146,7 +148,7 @@ export function YouView({
           raw.programs.every((program) => Array.isArray(program.exercises))
         ) {
           programs = raw.programs;
-          if (raw.settings) updateSettings(raw.settings);
+          backup = raw;
         } else {
           programs = importAnvilTables(raw);
         }
@@ -154,7 +156,16 @@ export function YouView({
 
       // Every movement gets its demo now, and the message says what was missing.
       const { programs: stamped, found, total } = stampDemos(programs);
-      replacePrograms(stamped);
+      if (backup) {
+        restoreBackup({
+          programs: stamped,
+          settings: backup.settings,
+          library: Array.isArray(backup.library) ? backup.library : undefined,
+          history: Array.isArray(backup.history) ? backup.history : undefined,
+        });
+      } else {
+        replacePrograms(stamped);
+      }
 
       const demos =
         found === total
