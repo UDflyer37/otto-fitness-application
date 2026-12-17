@@ -17,6 +17,7 @@ import type {
   AppSettings,
   Exercise,
   ExerciseProgress,
+  HistoryEntry,
   Lift,
   LibraryExercise,
   Program,
@@ -42,8 +43,92 @@ const DEFAULT_DATA: AppData = {
   history: [],
 };
 
+const LIFTS: Lift[] = ["squat", "bench", "deadlift", "press"];
+
 function emptyProgress(): ExerciseProgress {
   return { setsDone: 0, skipped: false, note: "" };
+}
+
+function normalizeSettings(value: unknown): AppSettings {
+  const settings =
+    value && typeof value === "object" ? (value as Partial<AppSettings>) : DEFAULT_SETTINGS;
+  const maxes =
+    settings.maxes && typeof settings.maxes === "object" ? settings.maxes : DEFAULT_SETTINGS.maxes;
+  const plates = Array.isArray(settings.plates)
+    ? settings.plates.filter((plate) => typeof plate === "number" && Number.isFinite(plate) && plate > 0)
+    : DEFAULT_SETTINGS.plates;
+
+  return {
+    ...DEFAULT_SETTINGS,
+    ...settings,
+    maxes: { ...DEFAULT_SETTINGS.maxes, ...maxes },
+    plates: plates.length ? plates : DEFAULT_SETTINGS.plates,
+  };
+}
+
+function normalizeHistory(value: unknown): HistoryEntry[] {
+  if (!Array.isArray(value)) return [];
+
+  return value
+    .slice(0, 50)
+    .flatMap((entry, index): HistoryEntry[] => {
+      if (!entry || typeof entry !== "object") return [];
+      const source = entry as Partial<HistoryEntry>;
+      const finishedAt = Number(source.finishedAt);
+      if (!Number.isFinite(finishedAt)) return [];
+
+      const completedCount = Math.max(0, Math.round(Number(source.completedCount) || 0));
+      const totalCount = Math.max(
+        completedCount,
+        Math.round(Number(source.totalCount) || completedCount),
+      );
+      const skippedCount = Number(source.skippedCount);
+
+      return [
+        {
+          id: typeof source.id === "string" && source.id ? source.id : `${finishedAt}-${index}`,
+          programId: typeof source.programId === "string" ? source.programId : "",
+          programName:
+            typeof source.programName === "string" && source.programName.trim()
+              ? retitle(source.programName)
+              : "Workout",
+          finishedAt,
+          durationMs: Math.max(0, Number(source.durationMs) || 0),
+          completedCount,
+          totalCount,
+          ...(Number.isFinite(skippedCount) && skippedCount > 0
+            ? { skippedCount: Math.round(skippedCount) }
+            : {}),
+        },
+      ];
+    });
+}
+
+function normalizeLibrary(value: unknown, programs: Program[]): LibraryExercise[] {
+  if (!Array.isArray(value) || !value.length) return libraryFromPrograms(programs);
+
+  const items = value.flatMap((item, index): LibraryExercise[] => {
+    if (!item || typeof item !== "object") return [];
+    const source = item as Partial<LibraryExercise>;
+    if (typeof source.name !== "string" || !source.name.trim()) return [];
+    return [
+      {
+        id: typeof source.id === "string" && source.id ? source.id : `library-${index}`,
+        name: retitle(source.name.trim()),
+        sets: typeof source.sets === "string" && source.sets ? source.sets : "3",
+        reps: typeof source.reps === "string" && source.reps ? source.reps : "8",
+        percent:
+          typeof source.percent === "number" && Number.isFinite(source.percent)
+            ? source.percent
+            : null,
+        lift: LIFTS.includes(source.lift as Lift) ? (source.lift as Lift) : null,
+        notes: typeof source.notes === "string" ? source.notes : undefined,
+        demo: typeof source.demo === "string" ? source.demo : null,
+      },
+    ];
+  });
+
+  return items.length ? dedupeLibrary(items) : libraryFromPrograms(programs);
 }
 
 function migrateSession(raw: unknown): Session | null {
@@ -104,14 +189,9 @@ function loadData(): AppData {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_DATA;
     const parsed = JSON.parse(raw) as Partial<AppData> & { session?: unknown };
-    const settings = parsed.settings ?? DEFAULT_SETTINGS;
+    const settings = normalizeSettings(parsed.settings);
     const programs =
       Array.isArray(parsed.programs) && parsed.programs.length ? parsed.programs : DEFAULT_PROGRAMS;
-
-    const library =
-      Array.isArray(parsed.library) && parsed.library.length
-        ? dedupeLibrary(parsed.library)
-        : libraryFromPrograms(programs);
 
     const retitled = programs.map((program) => ({
       ...program,
@@ -124,18 +204,11 @@ function loadData(): AppData {
 
     return {
       version: 2,
-      settings: {
-        ...DEFAULT_SETTINGS,
-        ...settings,
-        maxes: { ...DEFAULT_SETTINGS.maxes, ...(settings.maxes ?? {}) },
-        plates: Array.isArray(settings.plates) ? settings.plates : DEFAULT_SETTINGS.plates,
-      },
+      settings,
       programs: retitled,
-      library: library.map((item) => ({ ...item, name: retitle(item.name) })),
+      library: normalizeLibrary(parsed.library, retitled),
       session: migrateSession(parsed.session),
-      history: Array.isArray(parsed.history)
-        ? parsed.history.map((entry) => ({ ...entry, programName: retitle(entry.programName) }))
-        : [],
+      history: normalizeHistory(parsed.history),
     };
   } catch {
     return DEFAULT_DATA;
@@ -216,6 +289,12 @@ type AppContextValue = {
   addLibraryExercise: (item: LibraryExercise) => void;
   removeLibraryExercise: (id: string) => void;
   replacePrograms: (programs: Program[]) => void;
+  restoreBackup: (backup: {
+    programs: Program[];
+    settings?: unknown;
+    library?: unknown;
+    history?: unknown;
+  }) => void;
   resetPrograms: () => void;
   clearHistory: () => void;
   resetAll: () => void;
@@ -535,6 +614,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [update],
   );
 
+  const restoreBackup = useCallback(
+    (backup: { programs: Program[]; settings?: unknown; library?: unknown; history?: unknown }) => {
+      update((current) => ({
+        ...current,
+        settings: backup.settings === undefined ? current.settings : normalizeSettings(backup.settings),
+        programs: backup.programs,
+        library:
+          backup.library === undefined
+            ? libraryFromPrograms(backup.programs)
+            : normalizeLibrary(backup.library, backup.programs),
+        history: Array.isArray(backup.history) ? normalizeHistory(backup.history) : current.history,
+        session: null,
+      }));
+    },
+    [update],
+  );
+
   const resetPrograms = useCallback(() => {
     update((current) => ({
       ...current,
@@ -580,6 +676,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       addLibraryExercise,
       removeLibraryExercise,
       replacePrograms,
+      restoreBackup,
       resetPrograms,
       clearHistory,
       resetAll,
@@ -605,6 +702,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       addLibraryExercise,
       removeLibraryExercise,
       replacePrograms,
+      restoreBackup,
       resetPrograms,
       clearHistory,
       resetAll,
