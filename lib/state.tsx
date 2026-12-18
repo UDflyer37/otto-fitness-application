@@ -215,6 +215,12 @@ type AppContextValue = {
   deleteProgram: (id: string) => void;
   addLibraryExercise: (item: LibraryExercise) => void;
   removeLibraryExercise: (id: string) => void;
+  restoreBackup: (backup: {
+    settings?: Partial<AppSettings>;
+    programs: Program[];
+    library?: LibraryExercise[];
+    history?: AppData["history"];
+  }) => void;
   replacePrograms: (programs: Program[]) => void;
   resetPrograms: () => void;
   clearHistory: () => void;
@@ -523,6 +529,37 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [update],
   );
 
+  const restoreBackup = useCallback(
+    (backup: {
+      settings?: Partial<AppSettings>;
+      programs: Program[];
+      library?: LibraryExercise[];
+      history?: AppData["history"];
+    }) => {
+      update((current) => ({
+        ...current,
+        settings: backup.settings
+          ? {
+              ...DEFAULT_SETTINGS,
+              ...backup.settings,
+              maxes: { ...DEFAULT_SETTINGS.maxes, ...(backup.settings.maxes ?? {}) },
+              plates: Array.isArray(backup.settings.plates)
+                ? backup.settings.plates
+                : DEFAULT_SETTINGS.plates,
+            }
+          : current.settings,
+        programs: backup.programs,
+        library:
+          Array.isArray(backup.library) && backup.library.length
+            ? dedupeLibrary(backup.library)
+            : libraryFromPrograms(backup.programs),
+        history: Array.isArray(backup.history) ? backup.history : current.history,
+        session: null,
+      }));
+    },
+    [update],
+  );
+
   const replacePrograms = useCallback(
     (programs: Program[]) => {
       update((current) => ({
@@ -579,6 +616,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       deleteProgram,
       addLibraryExercise,
       removeLibraryExercise,
+      restoreBackup,
       replacePrograms,
       resetPrograms,
       clearHistory,
@@ -604,6 +642,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       deleteProgram,
       addLibraryExercise,
       removeLibraryExercise,
+      restoreBackup,
       replacePrograms,
       resetPrograms,
       clearHistory,

@@ -8,7 +8,7 @@ import { importAnvilTables } from "@/lib/programs";
 import { looksLikeCsv, parseWorkoutCsv } from "@/lib/workoutFile";
 import { stampDemos } from "@/lib/demos";
 import { offlineSavedAt, saveDemosOffline } from "@/lib/offline";
-import type { AppData, Lift, Program } from "@/lib/types";
+import type { AppData, Lift, LibraryExercise, Program } from "@/lib/types";
 import { DownloadIcon, PlusIcon, TrashIcon, UploadIcon } from "./Icons";
 import { Field, NumericInput } from "./ui";
 import { BarStrip, RepsCurve } from "./Charts";
@@ -34,10 +34,10 @@ export function YouView({
     setMax,
     deleteProgram,
     replacePrograms,
+    restoreBackup,
     resetPrograms,
     clearHistory,
     resetAll,
-    updateSettings,
   } = useApp();
   const [showAllWorkouts, setShowAllWorkouts] = useState(false);
   const [weight, setWeight] = useState<number | null>(null);
@@ -115,6 +115,7 @@ export function YouView({
       exportedAt: new Date().toISOString(),
       settings: data.settings,
       programs: data.programs,
+      library: data.library,
       history: data.history,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
@@ -136,17 +137,29 @@ export function YouView({
     try {
       const text = await file.text();
       let programs: Program[];
+      let backup: {
+        settings?: Partial<AppData["settings"]>;
+        library?: LibraryExercise[];
+        history?: AppData["history"];
+      } | null = null;
 
       if (looksLikeCsv(text)) {
         programs = parseWorkoutCsv(text);
       } else {
-        const raw = JSON.parse(text) as Partial<AppData> & { programs?: Program[] };
+        const raw = JSON.parse(text) as Partial<AppData> & {
+          programs?: Program[];
+          library?: LibraryExercise[];
+        };
         if (
           Array.isArray(raw.programs) &&
           raw.programs.every((program) => Array.isArray(program.exercises))
         ) {
           programs = raw.programs;
-          if (raw.settings) updateSettings(raw.settings);
+          backup = {
+            settings: raw.settings,
+            library: Array.isArray(raw.library) ? raw.library : undefined,
+            history: Array.isArray(raw.history) ? raw.history : undefined,
+          };
         } else {
           programs = importAnvilTables(raw);
         }
@@ -154,7 +167,11 @@ export function YouView({
 
       // Every movement gets its demo now, and the message says what was missing.
       const { programs: stamped, found, total } = stampDemos(programs);
-      replacePrograms(stamped);
+      if (backup) {
+        restoreBackup({ ...backup, programs: stamped });
+      } else {
+        replacePrograms(stamped);
+      }
 
       const demos =
         found === total
