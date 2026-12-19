@@ -17,6 +17,7 @@ import type {
   AppSettings,
   Exercise,
   ExerciseProgress,
+  HistoryEntry,
   Lift,
   LibraryExercise,
   Program,
@@ -40,6 +41,12 @@ const DEFAULT_DATA: AppData = {
   library: libraryFromPrograms(DEFAULT_PROGRAMS),
   session: null,
   history: [],
+};
+
+type ReplaceProgramsOptions = {
+  settings?: unknown;
+  history?: unknown;
+  library?: unknown;
 };
 
 function emptyProgress(): ExerciseProgress {
@@ -80,6 +87,129 @@ function dedupeLibrary(items: LibraryExercise[]): LibraryExercise[] {
   return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function isLift(value: unknown): value is Lift {
+  return value === "squat" || value === "bench" || value === "deadlift" || value === "press";
+}
+
+function finiteNumber(value: unknown, fallback: number) {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+function nullableNumber(value: unknown, fallback: number | null) {
+  if (value === null) return null;
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+function normalizeSettings(settings: unknown, base: AppSettings = DEFAULT_SETTINGS): AppSettings {
+  const source = isRecord(settings) ? settings : {};
+  const maxes = isRecord(source.maxes) ? source.maxes : {};
+  const plates = Array.isArray(source.plates)
+    ? source.plates.filter((plate): plate is number => typeof plate === "number" && Number.isFinite(plate))
+    : base.plates;
+
+  return {
+    maxes: {
+      ...base.maxes,
+      squat: nullableNumber(maxes.squat, base.maxes.squat),
+      bench: nullableNumber(maxes.bench, base.maxes.bench),
+      deadlift: nullableNumber(maxes.deadlift, base.maxes.deadlift),
+      press: nullableNumber(maxes.press, base.maxes.press),
+    },
+    workingMax: typeof source.workingMax === "boolean" ? source.workingMax : base.workingMax,
+    barWeight: finiteNumber(source.barWeight, base.barWeight),
+    plates: plates.length ? plates : base.plates,
+  };
+}
+
+function normalizeLibrary(items: unknown): LibraryExercise[] {
+  if (!Array.isArray(items)) return [];
+
+  return dedupeLibrary(
+    items.flatMap((item, index) => {
+      if (!isRecord(item) || typeof item.name !== "string" || !item.name.trim()) return [];
+      return [
+        {
+          id: typeof item.id === "string" && item.id ? item.id : `imported-${index}`,
+          name: item.name,
+          sets: typeof item.sets === "string" ? item.sets : "3",
+          reps: typeof item.reps === "string" ? item.reps : "8",
+          percent: typeof item.percent === "number" && Number.isFinite(item.percent) ? item.percent : null,
+          lift: isLift(item.lift) ? item.lift : null,
+          notes: typeof item.notes === "string" ? item.notes : undefined,
+          demo: typeof item.demo === "string" ? item.demo : null,
+        },
+      ];
+    }),
+  );
+}
+
+function normalizeExercises(items: unknown): Exercise[] {
+  if (!Array.isArray(items)) return [];
+
+  return items.flatMap((item, index) => {
+    if (!isRecord(item) || typeof item.name !== "string" || !item.name.trim()) return [];
+    return [
+      {
+        id: typeof item.id === "string" && item.id ? item.id : `exercise-${index}`,
+        name: item.name,
+        sets: typeof item.sets === "string" ? item.sets : "3",
+        reps: typeof item.reps === "string" ? item.reps : "8",
+        percent: typeof item.percent === "number" && Number.isFinite(item.percent) ? item.percent : null,
+        lift: isLift(item.lift) ? item.lift : null,
+        superset: typeof item.superset === "boolean" ? item.superset : false,
+        notes: typeof item.notes === "string" ? item.notes : undefined,
+        demo: typeof item.demo === "string" ? item.demo : null,
+      },
+    ];
+  });
+}
+
+function normalizePrograms(programs: unknown): Program[] {
+  if (!Array.isArray(programs)) return [];
+
+  return programs.flatMap((program, index) => {
+    if (!isRecord(program)) return [];
+    const exercises = normalizeExercises(program.exercises);
+    if (!exercises.length) return [];
+    return [
+      {
+        id: typeof program.id === "string" && program.id ? program.id : `program-${index}`,
+        name: typeof program.name === "string" && program.name.trim() ? program.name : "Workout",
+        tags: Array.isArray(program.tags)
+          ? program.tags.filter((tag): tag is string => typeof tag === "string")
+          : [],
+        exercises,
+      },
+    ];
+  });
+}
+
+function normalizeHistory(entries: unknown): HistoryEntry[] {
+  if (!Array.isArray(entries)) return [];
+
+  return entries.flatMap((entry, index) => {
+    if (!isRecord(entry)) return [];
+    const finishedAt = finiteNumber(entry.finishedAt, Date.now());
+    const id = typeof entry.id === "string" && entry.id ? entry.id : `${finishedAt}-${index}`;
+    return [
+      {
+        id,
+        programId: typeof entry.programId === "string" ? entry.programId : "",
+        programName: retitle(typeof entry.programName === "string" ? entry.programName : "Workout"),
+        finishedAt,
+        durationMs: finiteNumber(entry.durationMs, 0),
+        completedCount: finiteNumber(entry.completedCount, 0),
+        totalCount: finiteNumber(entry.totalCount, 0),
+        skippedCount: finiteNumber(entry.skippedCount, 0),
+      },
+    ];
+  });
+}
+
 /**
  * Saves written before the copy pass used a dash separator between a program and
  * its stage ("Squatober <sep> W1D1", "Back Squat <sep> T1"). Retitle them on load
@@ -104,14 +234,12 @@ function loadData(): AppData {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_DATA;
     const parsed = JSON.parse(raw) as Partial<AppData> & { session?: unknown };
-    const settings = parsed.settings ?? DEFAULT_SETTINGS;
-    const programs =
-      Array.isArray(parsed.programs) && parsed.programs.length ? parsed.programs : DEFAULT_PROGRAMS;
+    const settings = normalizeSettings(parsed.settings);
+    const savedPrograms = normalizePrograms(parsed.programs);
+    const programs = savedPrograms.length ? savedPrograms : DEFAULT_PROGRAMS;
 
-    const library =
-      Array.isArray(parsed.library) && parsed.library.length
-        ? dedupeLibrary(parsed.library)
-        : libraryFromPrograms(programs);
+    const savedLibrary = normalizeLibrary(parsed.library);
+    const library = savedLibrary.length ? savedLibrary : libraryFromPrograms(programs);
 
     const retitled = programs.map((program) => ({
       ...program,
@@ -124,18 +252,11 @@ function loadData(): AppData {
 
     return {
       version: 2,
-      settings: {
-        ...DEFAULT_SETTINGS,
-        ...settings,
-        maxes: { ...DEFAULT_SETTINGS.maxes, ...(settings.maxes ?? {}) },
-        plates: Array.isArray(settings.plates) ? settings.plates : DEFAULT_SETTINGS.plates,
-      },
+      settings,
       programs: retitled,
       library: library.map((item) => ({ ...item, name: retitle(item.name) })),
       session: migrateSession(parsed.session),
-      history: Array.isArray(parsed.history)
-        ? parsed.history.map((entry) => ({ ...entry, programName: retitle(entry.programName) }))
-        : [],
+      history: normalizeHistory(parsed.history),
     };
   } catch {
     return DEFAULT_DATA;
@@ -215,7 +336,7 @@ type AppContextValue = {
   deleteProgram: (id: string) => void;
   addLibraryExercise: (item: LibraryExercise) => void;
   removeLibraryExercise: (id: string) => void;
-  replacePrograms: (programs: Program[]) => void;
+  replacePrograms: (programs: Program[], options?: ReplaceProgramsOptions) => void;
   resetPrograms: () => void;
   clearHistory: () => void;
   resetAll: () => void;
@@ -293,7 +414,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const updateSettings = useCallback(
     (patch: Partial<AppSettings>) => {
-      update((current) => ({ ...current, settings: { ...current.settings, ...patch } }));
+      update((current) => ({ ...current, settings: normalizeSettings(patch, current.settings) }));
     },
     [update],
   );
@@ -524,11 +645,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   const replacePrograms = useCallback(
-    (programs: Program[]) => {
+    (programs: Program[], options?: ReplaceProgramsOptions) => {
       update((current) => ({
         ...current,
+        settings:
+          options?.settings === undefined
+            ? current.settings
+            : normalizeSettings(options.settings, current.settings),
         programs,
-        library: libraryFromPrograms(programs),
+        library: options?.library
+          ? dedupeLibrary([...normalizeLibrary(options.library), ...libraryFromPrograms(programs)])
+          : libraryFromPrograms(programs),
+        history: options?.history === undefined ? current.history : normalizeHistory(options.history),
         session: null,
       }));
     },
