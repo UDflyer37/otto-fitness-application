@@ -216,6 +216,12 @@ type AppContextValue = {
   addLibraryExercise: (item: LibraryExercise) => void;
   removeLibraryExercise: (id: string) => void;
   replacePrograms: (programs: Program[]) => void;
+  restoreBackup: (backup: {
+    programs: Program[];
+    settings?: Partial<AppSettings>;
+    library?: LibraryExercise[];
+    history?: AppData["history"];
+  }) => void;
   resetPrograms: () => void;
   clearHistory: () => void;
   resetAll: () => void;
@@ -535,6 +541,38 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [update],
   );
 
+  const restoreBackup = useCallback(
+    (backup: {
+      programs: Program[];
+      settings?: Partial<AppSettings>;
+      library?: LibraryExercise[];
+      history?: AppData["history"];
+    }) => {
+      update((current) => {
+        const nextSettings = backup.settings
+          ? {
+              ...DEFAULT_SETTINGS,
+              ...backup.settings,
+              maxes: { ...DEFAULT_SETTINGS.maxes, ...(backup.settings.maxes ?? {}) },
+              plates: Array.isArray(backup.settings.plates)
+                ? backup.settings.plates
+                : DEFAULT_SETTINGS.plates,
+            }
+          : current.settings;
+
+        return {
+          ...current,
+          settings: nextSettings,
+          programs: backup.programs,
+          library: backup.library ? dedupeLibrary(backup.library) : libraryFromPrograms(backup.programs),
+          session: null,
+          history: backup.history ?? current.history,
+        };
+      });
+    },
+    [update],
+  );
+
   const resetPrograms = useCallback(() => {
     update((current) => ({
       ...current,
@@ -580,6 +618,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       addLibraryExercise,
       removeLibraryExercise,
       replacePrograms,
+      restoreBackup,
       resetPrograms,
       clearHistory,
       resetAll,
@@ -605,6 +644,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       addLibraryExercise,
       removeLibraryExercise,
       replacePrograms,
+      restoreBackup,
       resetPrograms,
       clearHistory,
       resetAll,
