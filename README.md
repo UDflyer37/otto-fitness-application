@@ -92,6 +92,9 @@ npm run icons       # regenerate PWA icons in public/icons
 npm run moves       # re-fetch movement demo frames into public/moves (needs macOS sips)
 ```
 
+Developer-facing state, backup, API and offline-worker contracts live in
+[`docs/developer-operations.md`](docs/developer-operations.md).
+
 ## Deploy to Vercel
 
 Production lives at **https://otto-fitness.vercel.app**, in the `otto-fitness` project on the
@@ -279,6 +282,7 @@ components/     AppShell, HomeView, ProgramScreen, PlatesView, YouView,
 lib/            plate math, 1RM, program data + JSON importer, exercise library,
                 workout describer, CSV template reader, demo lookup, superset
                 grouping, workout-of-the-day rotation, persisted state
+docs/           developer operations notes for state, backup, API and offline support
 scripts/        icon generator, movement demo fetcher (no image dependencies)
 public/sw.js    offline worker: shell, static assets, movement demos
 legacy-anvil/   original Anvil app source
