@@ -17,6 +17,7 @@ import type {
   AppSettings,
   Exercise,
   ExerciseProgress,
+  HistoryEntry,
   Lift,
   LibraryExercise,
   Program,
@@ -80,6 +81,57 @@ function dedupeLibrary(items: LibraryExercise[]): LibraryExercise[] {
   return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
+function mergeSettings(base: AppSettings, patch: Partial<AppSettings> | undefined): AppSettings {
+  if (!patch || typeof patch !== "object") return base;
+  const maxes = patch.maxes && typeof patch.maxes === "object" ? patch.maxes : {};
+  return {
+    ...base,
+    ...patch,
+    maxes: { ...base.maxes, ...maxes },
+    plates: Array.isArray(patch.plates) ? patch.plates : base.plates,
+  };
+}
+
+function normalizeHistory(value: unknown): HistoryEntry[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === "object")
+    .map((entry): HistoryEntry | null => {
+      const finishedAt = Number(entry.finishedAt);
+      const durationMs = Number(entry.durationMs);
+      const completedCount = Number(entry.completedCount);
+      const totalCount = Number(entry.totalCount);
+
+      if (
+        !Number.isFinite(finishedAt) ||
+        !Number.isFinite(durationMs) ||
+        !Number.isFinite(completedCount) ||
+        !Number.isFinite(totalCount)
+      ) {
+        return null;
+      }
+
+      const normalized: HistoryEntry = {
+        id: typeof entry.id === "string" && entry.id ? entry.id : String(finishedAt),
+        programId: typeof entry.programId === "string" ? entry.programId : "",
+        programName:
+          typeof entry.programName === "string" && entry.programName.trim()
+            ? retitle(entry.programName)
+            : "Workout",
+        finishedAt,
+        durationMs,
+        completedCount,
+        totalCount,
+      };
+      if (Number.isFinite(Number(entry.skippedCount))) {
+        normalized.skippedCount = Number(entry.skippedCount);
+      }
+      return normalized;
+    })
+    .filter((entry): entry is HistoryEntry => entry !== null)
+    .slice(0, 50);
+}
+
 /**
  * Saves written before the copy pass used a dash separator between a program and
  * its stage ("Squatober <sep> W1D1", "Back Squat <sep> T1"). Retitle them on load
@@ -104,7 +156,7 @@ function loadData(): AppData {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_DATA;
     const parsed = JSON.parse(raw) as Partial<AppData> & { session?: unknown };
-    const settings = parsed.settings ?? DEFAULT_SETTINGS;
+    const settings = mergeSettings(DEFAULT_SETTINGS, parsed.settings);
     const programs =
       Array.isArray(parsed.programs) && parsed.programs.length ? parsed.programs : DEFAULT_PROGRAMS;
 
@@ -124,18 +176,11 @@ function loadData(): AppData {
 
     return {
       version: 2,
-      settings: {
-        ...DEFAULT_SETTINGS,
-        ...settings,
-        maxes: { ...DEFAULT_SETTINGS.maxes, ...(settings.maxes ?? {}) },
-        plates: Array.isArray(settings.plates) ? settings.plates : DEFAULT_SETTINGS.plates,
-      },
+      settings,
       programs: retitled,
       library: library.map((item) => ({ ...item, name: retitle(item.name) })),
       session: migrateSession(parsed.session),
-      history: Array.isArray(parsed.history)
-        ? parsed.history.map((entry) => ({ ...entry, programName: retitle(entry.programName) }))
-        : [],
+      history: normalizeHistory(parsed.history),
     };
   } catch {
     return DEFAULT_DATA;
@@ -216,6 +261,11 @@ type AppContextValue = {
   addLibraryExercise: (item: LibraryExercise) => void;
   removeLibraryExercise: (id: string) => void;
   replacePrograms: (programs: Program[]) => void;
+  importBackup: (backup: {
+    programs: Program[];
+    settings?: Partial<AppSettings>;
+    history?: unknown;
+  }) => void;
   resetPrograms: () => void;
   clearHistory: () => void;
   resetAll: () => void;
@@ -535,6 +585,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [update],
   );
 
+  const importBackup = useCallback(
+    (backup: { programs: Program[]; settings?: Partial<AppSettings>; history?: unknown }) => {
+      update((current) => ({
+        ...current,
+        settings: mergeSettings(current.settings, backup.settings),
+        programs: backup.programs,
+        library: libraryFromPrograms(backup.programs),
+        session: null,
+        history: Array.isArray(backup.history) ? normalizeHistory(backup.history) : current.history,
+      }));
+    },
+    [update],
+  );
+
   const resetPrograms = useCallback(() => {
     update((current) => ({
       ...current,
@@ -580,6 +644,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       addLibraryExercise,
       removeLibraryExercise,
       replacePrograms,
+      importBackup,
       resetPrograms,
       clearHistory,
       resetAll,
@@ -605,6 +670,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       addLibraryExercise,
       removeLibraryExercise,
       replacePrograms,
+      importBackup,
       resetPrograms,
       clearHistory,
       resetAll,
