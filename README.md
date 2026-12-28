@@ -92,6 +92,9 @@ npm run icons       # regenerate PWA icons in public/icons
 npm run moves       # re-fetch movement demo frames into public/moves (needs macOS sips)
 ```
 
+For source-level contracts, recovery paths and release checks, see
+[`docs/developer-operations.md`](docs/developer-operations.md).
+
 ## Deploy to Vercel
 
 Production lives at **https://otto-fitness.vercel.app**, in the `otto-fitness` project on the
