@@ -33,11 +33,10 @@ export function YouView({
     settings,
     setMax,
     deleteProgram,
-    replacePrograms,
+    restoreBackup,
     resetPrograms,
     clearHistory,
     resetAll,
-    updateSettings,
   } = useApp();
   const [showAllWorkouts, setShowAllWorkouts] = useState(false);
   const [weight, setWeight] = useState<number | null>(null);
@@ -136,6 +135,8 @@ export function YouView({
     try {
       const text = await file.text();
       let programs: Program[];
+      let importedSettings: AppData["settings"] | undefined;
+      let importedHistory: AppData["history"] | undefined;
 
       if (looksLikeCsv(text)) {
         programs = parseWorkoutCsv(text);
@@ -146,7 +147,8 @@ export function YouView({
           raw.programs.every((program) => Array.isArray(program.exercises))
         ) {
           programs = raw.programs;
-          if (raw.settings) updateSettings(raw.settings);
+          importedSettings = raw.settings;
+          importedHistory = raw.history;
         } else {
           programs = importAnvilTables(raw);
         }
@@ -154,16 +156,19 @@ export function YouView({
 
       // Every movement gets its demo now, and the message says what was missing.
       const { programs: stamped, found, total } = stampDemos(programs);
-      replacePrograms(stamped);
+      restoreBackup({ programs: stamped, settings: importedSettings, history: importedHistory });
 
       const demos =
         found === total
           ? "Every movement has a demo."
           : `Demos for ${found} of ${total}. Add the rest in the builder.`;
+      const restoredHistory = importedHistory?.length
+        ? ` Restored ${importedHistory.length} past session${importedHistory.length === 1 ? "" : "s"}.`
+        : "";
       setImportMessage(
         `Imported ${stamped.length} workout${stamped.length === 1 ? "" : "s"}, ${total} movement${
           total === 1 ? "" : "s"
-        }. ${demos}`,
+        }. ${demos}${restoredHistory}`,
       );
     } catch (error) {
       setImportError(error instanceof Error ? error.message : "Could not read that file.");

@@ -17,6 +17,7 @@ import type {
   AppSettings,
   Exercise,
   ExerciseProgress,
+  HistoryEntry,
   Lift,
   LibraryExercise,
   Program,
@@ -40,6 +41,12 @@ const DEFAULT_DATA: AppData = {
   library: libraryFromPrograms(DEFAULT_PROGRAMS),
   session: null,
   history: [],
+};
+
+type BackupRestore = {
+  programs: Program[];
+  settings?: Partial<AppSettings>;
+  history?: unknown;
 };
 
 function emptyProgress(): ExerciseProgress {
@@ -98,6 +105,47 @@ function retitle(name: string) {
   return `${head}: ${tail}`;
 }
 
+function normalizeSettings(settings: Partial<AppSettings> | undefined): AppSettings {
+  return {
+    ...DEFAULT_SETTINGS,
+    ...(settings ?? {}),
+    maxes: { ...DEFAULT_SETTINGS.maxes, ...(settings?.maxes ?? {}) },
+    plates: Array.isArray(settings?.plates) ? settings.plates : DEFAULT_SETTINGS.plates,
+  };
+}
+
+function normalizeHistory(value: unknown): HistoryEntry[] {
+  if (!Array.isArray(value)) return [];
+
+  return value
+    .filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === "object")
+    .map((entry) => {
+      const finishedAt = Number(entry.finishedAt);
+      const durationMs = Number(entry.durationMs);
+      const completedCount = Number(entry.completedCount);
+      const totalCount = Number(entry.totalCount);
+      const skippedCount = Number(entry.skippedCount);
+
+      return {
+        id:
+          typeof entry.id === "string" && entry.id
+            ? entry.id
+            : `${Number.isFinite(finishedAt) ? finishedAt : Date.now()}`,
+        programId: typeof entry.programId === "string" ? entry.programId : "",
+        programName:
+          typeof entry.programName === "string" && entry.programName.trim()
+            ? retitle(entry.programName)
+            : "Workout",
+        finishedAt: Number.isFinite(finishedAt) ? finishedAt : Date.now(),
+        durationMs: Number.isFinite(durationMs) ? Math.max(0, durationMs) : 0,
+        completedCount: Number.isFinite(completedCount) ? Math.max(0, completedCount) : 0,
+        totalCount: Number.isFinite(totalCount) ? Math.max(0, totalCount) : 0,
+        ...(Number.isFinite(skippedCount) ? { skippedCount: Math.max(0, skippedCount) } : {}),
+      };
+    })
+    .slice(0, 50);
+}
+
 function loadData(): AppData {
   if (typeof window === "undefined") return DEFAULT_DATA;
   try {
@@ -124,18 +172,11 @@ function loadData(): AppData {
 
     return {
       version: 2,
-      settings: {
-        ...DEFAULT_SETTINGS,
-        ...settings,
-        maxes: { ...DEFAULT_SETTINGS.maxes, ...(settings.maxes ?? {}) },
-        plates: Array.isArray(settings.plates) ? settings.plates : DEFAULT_SETTINGS.plates,
-      },
+      settings: normalizeSettings(settings),
       programs: retitled,
       library: library.map((item) => ({ ...item, name: retitle(item.name) })),
       session: migrateSession(parsed.session),
-      history: Array.isArray(parsed.history)
-        ? parsed.history.map((entry) => ({ ...entry, programName: retitle(entry.programName) }))
-        : [],
+      history: normalizeHistory(parsed.history),
     };
   } catch {
     return DEFAULT_DATA;
@@ -216,6 +257,7 @@ type AppContextValue = {
   addLibraryExercise: (item: LibraryExercise) => void;
   removeLibraryExercise: (id: string) => void;
   replacePrograms: (programs: Program[]) => void;
+  restoreBackup: (backup: BackupRestore) => void;
   resetPrograms: () => void;
   clearHistory: () => void;
   resetAll: () => void;
@@ -535,6 +577,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [update],
   );
 
+  const restoreBackup = useCallback(
+    (backup: BackupRestore) => {
+      update((current) => ({
+        ...current,
+        settings: normalizeSettings(backup.settings ?? current.settings),
+        programs: backup.programs,
+        library: libraryFromPrograms(backup.programs),
+        history: backup.history === undefined ? current.history : normalizeHistory(backup.history),
+        session: null,
+      }));
+    },
+    [update],
+  );
+
   const resetPrograms = useCallback(() => {
     update((current) => ({
       ...current,
@@ -580,6 +636,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       addLibraryExercise,
       removeLibraryExercise,
       replacePrograms,
+      restoreBackup,
       resetPrograms,
       clearHistory,
       resetAll,
@@ -605,6 +662,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       addLibraryExercise,
       removeLibraryExercise,
       replacePrograms,
+      restoreBackup,
       resetPrograms,
       clearHistory,
       resetAll,
