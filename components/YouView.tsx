@@ -8,7 +8,7 @@ import { importAnvilTables } from "@/lib/programs";
 import { looksLikeCsv, parseWorkoutCsv } from "@/lib/workoutFile";
 import { stampDemos } from "@/lib/demos";
 import { offlineSavedAt, saveDemosOffline } from "@/lib/offline";
-import type { AppData, Lift, Program } from "@/lib/types";
+import type { AppData, HistoryEntry, Lift, Program } from "@/lib/types";
 import { DownloadIcon, PlusIcon, TrashIcon, UploadIcon } from "./Icons";
 import { Field, NumericInput } from "./ui";
 import { BarStrip, RepsCurve } from "./Charts";
@@ -136,6 +136,7 @@ export function YouView({
     try {
       const text = await file.text();
       let programs: Program[];
+      let history: HistoryEntry[] | undefined;
 
       if (looksLikeCsv(text)) {
         programs = parseWorkoutCsv(text);
@@ -146,6 +147,7 @@ export function YouView({
           raw.programs.every((program) => Array.isArray(program.exercises))
         ) {
           programs = raw.programs;
+          history = Array.isArray(raw.history) ? raw.history : undefined;
           if (raw.settings) updateSettings(raw.settings);
         } else {
           programs = importAnvilTables(raw);
@@ -154,7 +156,7 @@ export function YouView({
 
       // Every movement gets its demo now, and the message says what was missing.
       const { programs: stamped, found, total } = stampDemos(programs);
-      replacePrograms(stamped);
+      replacePrograms(stamped, history);
 
       const demos =
         found === total
