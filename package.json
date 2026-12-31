@@ -10,6 +10,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
+    "test": "vitest run",
     "icons": "node scripts/generate-icons.mjs",
     "moves": "node scripts/fetch-move-art.mjs"
   },
@@ -24,6 +25,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "typescript": "^5.9.0",
+    "vitest": "^5.1.2",
     "wrangler": "4.148.0"
   }
 }
