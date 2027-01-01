@@ -33,11 +33,11 @@ export function YouView({
     settings,
     setMax,
     deleteProgram,
+    replaceData,
     replacePrograms,
     resetPrograms,
     clearHistory,
     resetAll,
-    updateSettings,
   } = useApp();
   const [showAllWorkouts, setShowAllWorkouts] = useState(false);
   const [weight, setWeight] = useState<number | null>(null);
@@ -115,6 +115,7 @@ export function YouView({
       exportedAt: new Date().toISOString(),
       settings: data.settings,
       programs: data.programs,
+      library: data.library,
       history: data.history,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
@@ -132,10 +133,17 @@ export function YouView({
     if (!file) return;
     setImportMessage(null);
     setImportError(null);
+    if (
+      data.session &&
+      !window.confirm("Importing replaces your saved workouts and stops the workout in progress. Continue?")
+    ) {
+      return;
+    }
 
     try {
       const text = await file.text();
       let programs: Program[];
+      let backup: (Partial<AppData> & { programs?: Program[] }) | null = null;
 
       if (looksLikeCsv(text)) {
         programs = parseWorkoutCsv(text);
@@ -143,10 +151,15 @@ export function YouView({
         const raw = JSON.parse(text) as Partial<AppData> & { programs?: Program[] };
         if (
           Array.isArray(raw.programs) &&
-          raw.programs.every((program) => Array.isArray(program.exercises))
+          raw.programs.every(
+            (program) =>
+              Boolean(program) &&
+              typeof program === "object" &&
+              Array.isArray((program as Partial<Program>).exercises),
+          )
         ) {
           programs = raw.programs;
-          if (raw.settings) updateSettings(raw.settings);
+          backup = raw;
         } else {
           programs = importAnvilTables(raw);
         }
@@ -154,7 +167,11 @@ export function YouView({
 
       // Every movement gets its demo now, and the message says what was missing.
       const { programs: stamped, found, total } = stampDemos(programs);
-      replacePrograms(stamped);
+      if (backup) {
+        replaceData({ ...backup, programs: stamped });
+      } else {
+        replacePrograms(stamped);
+      }
 
       const demos =
         found === total

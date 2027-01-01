@@ -25,6 +25,7 @@ import type {
 } from "./types";
 
 const STORAGE_KEY = "otto-fitness.v1";
+const CORRUPT_STORAGE_KEY = `${STORAGE_KEY}.corrupt`;
 
 export const DEFAULT_SETTINGS: AppSettings = {
   maxes: { squat: null, bench: null, deadlift: null, press: null },
@@ -41,6 +42,134 @@ const DEFAULT_DATA: AppData = {
   session: null,
   history: [],
 };
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object";
+}
+
+function cleanNumber(value: unknown, fallback: number | null = null) {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+function cleanString(value: unknown, fallback: string) {
+  return typeof value === "string" && value.trim() ? value : fallback;
+}
+
+function cleanLift(value: unknown): Lift | null {
+  return value === "squat" || value === "bench" || value === "deadlift" || value === "press"
+    ? value
+    : null;
+}
+
+export function normalizeSettings(value: unknown, fallback: AppSettings = DEFAULT_SETTINGS): AppSettings {
+  const source = isObject(value) ? value : {};
+  const maxes = isObject(source.maxes) ? source.maxes : {};
+  const plates = Array.isArray(source.plates)
+    ? source.plates.filter(
+        (plate): plate is number =>
+          typeof plate === "number" && Number.isFinite(plate) && plate > 0,
+      )
+    : fallback.plates;
+
+  return {
+    maxes: {
+      squat: cleanNumber(maxes.squat, fallback.maxes.squat),
+      bench: cleanNumber(maxes.bench, fallback.maxes.bench),
+      deadlift: cleanNumber(maxes.deadlift, fallback.maxes.deadlift),
+      press: cleanNumber(maxes.press, fallback.maxes.press),
+    },
+    workingMax: typeof source.workingMax === "boolean" ? source.workingMax : fallback.workingMax,
+    barWeight:
+      typeof source.barWeight === "number" && Number.isFinite(source.barWeight) && source.barWeight > 0
+        ? source.barWeight
+        : fallback.barWeight,
+    plates: plates.length ? plates : fallback.plates,
+  };
+}
+
+function normalizeExercise(value: unknown, fallbackId: string): Exercise | null {
+  if (!isObject(value)) return null;
+  const name = cleanString(value.name, "");
+  if (!name) return null;
+  return {
+    id: cleanString(value.id, fallbackId),
+    name: retitle(name),
+    sets: cleanString(value.sets, "3"),
+    reps: cleanString(value.reps, "8"),
+    percent: cleanNumber(value.percent, null),
+    lift: cleanLift(value.lift),
+    superset: Boolean(value.superset),
+    notes: typeof value.notes === "string" ? value.notes : undefined,
+    demo: typeof value.demo === "string" ? value.demo : null,
+  };
+}
+
+function normalizePrograms(value: unknown, fallback: Program[] = DEFAULT_PROGRAMS): Program[] {
+  const source = Array.isArray(value) && value.length ? value : fallback;
+  const programs = source
+    .filter(isObject)
+    .map((program, programIndex) => {
+      const exercises = Array.isArray(program.exercises)
+        ? program.exercises
+            .map((exercise, exerciseIndex) =>
+              normalizeExercise(exercise, `import-${programIndex}-${exerciseIndex}`),
+            )
+            .filter((exercise): exercise is Exercise => exercise !== null)
+        : [];
+      if (!exercises.length) return null;
+      return {
+        id: cleanString(program.id, `program-${programIndex}`),
+        name: retitle(cleanString(program.name, "Workout")),
+        tags: Array.isArray(program.tags)
+          ? program.tags.filter((tag): tag is string => typeof tag === "string")
+          : [],
+        exercises,
+      };
+    })
+    .filter((program): program is Program => program !== null);
+
+  return programs.length ? programs : fallback;
+}
+
+function normalizeLibrary(value: unknown, fallback: LibraryExercise[]): LibraryExercise[] {
+  const source = Array.isArray(value) ? value : [];
+  const imported = source
+    .filter(isObject)
+    .map((item, index): LibraryExercise | null => {
+      const name = cleanString(item.name, "");
+      if (!name) return null;
+      return {
+        id: cleanString(item.id, `library-${index}`),
+        name: retitle(name),
+        sets: cleanString(item.sets, "3"),
+        reps: cleanString(item.reps, "8"),
+        percent: cleanNumber(item.percent, null),
+        lift: cleanLift(item.lift),
+        notes: typeof item.notes === "string" ? item.notes : undefined,
+        demo: typeof item.demo === "string" ? item.demo : null,
+      };
+    })
+    .filter((item): item is LibraryExercise => item !== null);
+
+  return dedupeLibrary([...imported, ...fallback]);
+}
+
+function normalizeHistory(value: unknown): AppData["history"] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter(isObject)
+    .map((entry, index) => ({
+      id: cleanString(entry.id, `history-${index}`),
+      programId: cleanString(entry.programId, ""),
+      programName: retitle(cleanString(entry.programName, "Workout")),
+      finishedAt: cleanNumber(entry.finishedAt, Date.now()) ?? Date.now(),
+      durationMs: cleanNumber(entry.durationMs, 0) ?? 0,
+      completedCount: cleanNumber(entry.completedCount, 0) ?? 0,
+      totalCount: cleanNumber(entry.totalCount, 0) ?? 0,
+      skippedCount: cleanNumber(entry.skippedCount, 0) ?? 0,
+    }))
+    .slice(0, 50);
+}
 
 function emptyProgress(): ExerciseProgress {
   return { setsDone: 0, skipped: false, note: "" };
@@ -98,47 +227,39 @@ function retitle(name: string) {
   return `${head}: ${tail}`;
 }
 
-function loadData(): AppData {
-  if (typeof window === "undefined") return DEFAULT_DATA;
+type LoadResult = {
+  data: AppData;
+  failed: boolean;
+};
+
+function loadData(): LoadResult {
+  if (typeof window === "undefined") return { data: DEFAULT_DATA, failed: false };
+  let raw: string | null = null;
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return DEFAULT_DATA;
+    raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return { data: DEFAULT_DATA, failed: false };
     const parsed = JSON.parse(raw) as Partial<AppData> & { session?: unknown };
-    const settings = parsed.settings ?? DEFAULT_SETTINGS;
-    const programs =
-      Array.isArray(parsed.programs) && parsed.programs.length ? parsed.programs : DEFAULT_PROGRAMS;
-
-    const library =
-      Array.isArray(parsed.library) && parsed.library.length
-        ? dedupeLibrary(parsed.library)
-        : libraryFromPrograms(programs);
-
-    const retitled = programs.map((program) => ({
-      ...program,
-      name: retitle(program.name),
-      exercises: program.exercises.map((exercise) => ({
-        ...exercise,
-        name: retitle(exercise.name),
-      })),
-    }));
+    const programs = normalizePrograms(parsed.programs);
+    const fallbackLibrary = libraryFromPrograms(programs);
 
     return {
-      version: 2,
-      settings: {
-        ...DEFAULT_SETTINGS,
-        ...settings,
-        maxes: { ...DEFAULT_SETTINGS.maxes, ...(settings.maxes ?? {}) },
-        plates: Array.isArray(settings.plates) ? settings.plates : DEFAULT_SETTINGS.plates,
+      data: {
+        version: 2,
+        settings: normalizeSettings(parsed.settings),
+        programs,
+        library: normalizeLibrary(parsed.library, fallbackLibrary),
+        session: migrateSession(parsed.session),
+        history: normalizeHistory(parsed.history),
       },
-      programs: retitled,
-      library: library.map((item) => ({ ...item, name: retitle(item.name) })),
-      session: migrateSession(parsed.session),
-      history: Array.isArray(parsed.history)
-        ? parsed.history.map((entry) => ({ ...entry, programName: retitle(entry.programName) }))
-        : [],
+      failed: false,
     };
   } catch {
-    return DEFAULT_DATA;
+    try {
+      if (raw) window.localStorage.setItem(CORRUPT_STORAGE_KEY, raw);
+    } catch {
+      // If localStorage is unavailable, avoid turning recovery into a crash.
+    }
+    return { data: DEFAULT_DATA, failed: true };
   }
 }
 
@@ -215,6 +336,7 @@ type AppContextValue = {
   deleteProgram: (id: string) => void;
   addLibraryExercise: (item: LibraryExercise) => void;
   removeLibraryExercise: (id: string) => void;
+  replaceData: (next: Partial<AppData> & { programs: Program[] }) => void;
   replacePrograms: (programs: Program[]) => void;
   resetPrograms: () => void;
   clearHistory: () => void;
@@ -251,15 +373,22 @@ function withLibrary(data: AppData, exercises: Exercise[]): LibraryExercise[] {
 export function AppProvider({ children }: { children: ReactNode }) {
   const [data, setData] = useState<AppData>(DEFAULT_DATA);
   const [hydrated, setHydrated] = useState(false);
+  const skipNextPersist = useRef(false);
   const running = data.session?.timer.running ?? false;
 
   useEffect(() => {
-    setData(loadData());
+    const loaded = loadData();
+    skipNextPersist.current = loaded.failed;
+    setData(loaded.data);
     setHydrated(true);
   }, []);
 
   useEffect(() => {
     if (!hydrated) return;
+    if (skipNextPersist.current) {
+      skipNextPersist.current = false;
+      return;
+    }
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
     } catch {
@@ -293,7 +422,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const updateSettings = useCallback(
     (patch: Partial<AppSettings>) => {
-      update((current) => ({ ...current, settings: { ...current.settings, ...patch } }));
+      update((current) => ({
+        ...current,
+        settings: normalizeSettings({ ...current.settings, ...patch }, current.settings),
+      }));
     },
     [update],
   );
@@ -523,12 +655,33 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [update],
   );
 
+  const replaceData = useCallback(
+    (next: Partial<AppData> & { programs: Program[] }) => {
+      update((current) => {
+        const programs = normalizePrograms(next.programs, []);
+        const fallbackLibrary = libraryFromPrograms(programs);
+        return {
+          ...current,
+          settings: next.settings
+            ? normalizeSettings(next.settings, current.settings)
+            : current.settings,
+          programs,
+          library: normalizeLibrary(next.library, fallbackLibrary),
+          history: Array.isArray(next.history) ? normalizeHistory(next.history) : current.history,
+          session: null,
+        };
+      });
+    },
+    [update],
+  );
+
   const replacePrograms = useCallback(
     (programs: Program[]) => {
+      const normalized = normalizePrograms(programs, []);
       update((current) => ({
         ...current,
-        programs,
-        library: libraryFromPrograms(programs),
+        programs: normalized,
+        library: libraryFromPrograms(normalized),
         session: null,
       }));
     },
@@ -579,6 +732,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       deleteProgram,
       addLibraryExercise,
       removeLibraryExercise,
+      replaceData,
       replacePrograms,
       resetPrograms,
       clearHistory,
@@ -604,6 +758,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       deleteProgram,
       addLibraryExercise,
       removeLibraryExercise,
+      replaceData,
       replacePrograms,
       resetPrograms,
       clearHistory,
