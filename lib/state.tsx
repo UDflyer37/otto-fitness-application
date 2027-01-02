@@ -216,6 +216,12 @@ type AppContextValue = {
   addLibraryExercise: (item: LibraryExercise) => void;
   removeLibraryExercise: (id: string) => void;
   replacePrograms: (programs: Program[]) => void;
+  restoreBackup: (backup: {
+    settings?: Partial<AppSettings>;
+    programs: Program[];
+    library?: LibraryExercise[];
+    history?: AppData["history"];
+  }) => void;
   resetPrograms: () => void;
   clearHistory: () => void;
   resetAll: () => void;
@@ -535,6 +541,33 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [update],
   );
 
+  const restoreBackup = useCallback(
+    (backup: {
+      settings?: Partial<AppSettings>;
+      programs: Program[];
+      library?: LibraryExercise[];
+      history?: AppData["history"];
+    }) => {
+      update((current) => {
+        const settings = backup.settings ?? current.settings;
+        return {
+          ...current,
+          settings: {
+            ...DEFAULT_SETTINGS,
+            ...settings,
+            maxes: { ...DEFAULT_SETTINGS.maxes, ...(settings.maxes ?? {}) },
+            plates: Array.isArray(settings.plates) ? settings.plates : DEFAULT_SETTINGS.plates,
+          },
+          programs: backup.programs,
+          library: backup.library?.length ? backup.library : libraryFromPrograms(backup.programs),
+          session: null,
+          history: backup.history ?? [],
+        };
+      });
+    },
+    [update],
+  );
+
   const resetPrograms = useCallback(() => {
     update((current) => ({
       ...current,
@@ -580,6 +613,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       addLibraryExercise,
       removeLibraryExercise,
       replacePrograms,
+      restoreBackup,
       resetPrograms,
       clearHistory,
       resetAll,
@@ -605,6 +639,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       addLibraryExercise,
       removeLibraryExercise,
       replacePrograms,
+      restoreBackup,
       resetPrograms,
       clearHistory,
       resetAll,

@@ -8,7 +8,7 @@ import { importAnvilTables } from "@/lib/programs";
 import { looksLikeCsv, parseWorkoutCsv } from "@/lib/workoutFile";
 import { stampDemos } from "@/lib/demos";
 import { offlineSavedAt, saveDemosOffline } from "@/lib/offline";
-import type { AppData, Lift, Program } from "@/lib/types";
+import type { AppData, HistoryEntry, LibraryExercise, Lift, Program } from "@/lib/types";
 import { DownloadIcon, PlusIcon, TrashIcon, UploadIcon } from "./Icons";
 import { Field, NumericInput } from "./ui";
 import { BarStrip, RepsCurve } from "./Charts";
@@ -20,6 +20,77 @@ const SAVE_TARGETS: { lift: Lift; label: string }[] = [
   { lift: "deadlift", label: "Deadlift" },
   { lift: "press", label: "Press" },
 ];
+
+function finiteNumber(value: unknown) {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function readBackupHistory(value: unknown): HistoryEntry[] | null {
+  if (value === undefined) return null;
+  if (!Array.isArray(value)) return [];
+
+  return value
+    .map((entry, index): HistoryEntry | null => {
+      if (!entry || typeof entry !== "object") return null;
+      const source = entry as Record<string, unknown>;
+      const programName = typeof source.programName === "string" ? source.programName.trim() : "";
+      const finishedAt = finiteNumber(source.finishedAt);
+      if (!programName || finishedAt === null) return null;
+
+      const completedCount = Math.max(0, Math.round(finiteNumber(source.completedCount) ?? 0));
+      const skippedCount = Math.max(0, Math.round(finiteNumber(source.skippedCount) ?? 0));
+      const totalCount = Math.max(
+        completedCount + skippedCount,
+        Math.round(finiteNumber(source.totalCount) ?? completedCount + skippedCount),
+      );
+
+      return {
+        id:
+          typeof source.id === "string" && source.id.trim()
+            ? source.id
+            : `imported-${Math.round(finishedAt)}-${index}`,
+        programId: typeof source.programId === "string" ? source.programId : "",
+        programName,
+        finishedAt,
+        durationMs: Math.max(0, Math.round(finiteNumber(source.durationMs) ?? 0)),
+        completedCount,
+        totalCount,
+        ...(skippedCount ? { skippedCount } : {}),
+      };
+    })
+    .filter((entry): entry is HistoryEntry => entry !== null)
+    .slice(0, 50);
+}
+
+function readBackupLibrary(value: unknown): LibraryExercise[] | null {
+  if (value === undefined) return null;
+  if (!Array.isArray(value)) return [];
+
+  return value
+    .map((entry): LibraryExercise | null => {
+      if (!entry || typeof entry !== "object") return null;
+      const source = entry as Record<string, unknown>;
+      const name = typeof source.name === "string" ? source.name.trim() : "";
+      if (!name) return null;
+      return {
+        id: typeof source.id === "string" && source.id.trim() ? source.id : name,
+        name,
+        sets: typeof source.sets === "string" && source.sets.trim() ? source.sets : "3",
+        reps: typeof source.reps === "string" && source.reps.trim() ? source.reps : "8",
+        percent: finiteNumber(source.percent),
+        lift:
+          source.lift === "squat" ||
+          source.lift === "bench" ||
+          source.lift === "deadlift" ||
+          source.lift === "press"
+            ? source.lift
+            : null,
+        notes: typeof source.notes === "string" && source.notes.trim() ? source.notes : undefined,
+        demo: typeof source.demo === "string" ? source.demo : null,
+      };
+    })
+    .filter((entry): entry is LibraryExercise => entry !== null);
+}
 
 export function YouView({
   onNewWorkout,
@@ -34,6 +105,7 @@ export function YouView({
     setMax,
     deleteProgram,
     replacePrograms,
+    restoreBackup,
     resetPrograms,
     clearHistory,
     resetAll,
@@ -115,6 +187,7 @@ export function YouView({
       exportedAt: new Date().toISOString(),
       settings: data.settings,
       programs: data.programs,
+      library: data.library,
       history: data.history,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
@@ -136,6 +209,9 @@ export function YouView({
     try {
       const text = await file.text();
       let programs: Program[];
+      let backup:
+        | { settings?: AppData["settings"]; history: HistoryEntry[]; library: LibraryExercise[] | null }
+        | null = null;
 
       if (looksLikeCsv(text)) {
         programs = parseWorkoutCsv(text);
@@ -146,7 +222,16 @@ export function YouView({
           raw.programs.every((program) => Array.isArray(program.exercises))
         ) {
           programs = raw.programs;
-          if (raw.settings) updateSettings(raw.settings);
+          const history = readBackupHistory(raw.history);
+          if (history !== null) {
+            backup = {
+              settings: raw.settings,
+              history,
+              library: readBackupLibrary(raw.library),
+            };
+          } else if (raw.settings) {
+            updateSettings(raw.settings);
+          }
         } else {
           programs = importAnvilTables(raw);
         }
@@ -154,16 +239,28 @@ export function YouView({
 
       // Every movement gets its demo now, and the message says what was missing.
       const { programs: stamped, found, total } = stampDemos(programs);
-      replacePrograms(stamped);
+      if (backup) {
+        restoreBackup({
+          settings: backup.settings,
+          programs: stamped,
+          library: backup.library ?? undefined,
+          history: backup.history,
+        });
+      } else {
+        replacePrograms(stamped);
+      }
 
       const demos =
         found === total
           ? "Every movement has a demo."
           : `Demos for ${found} of ${total}. Add the rest in the builder.`;
+      const historyMessage = backup
+        ? ` Restored ${backup.history.length} session${backup.history.length === 1 ? "" : "s"}.`
+        : "";
       setImportMessage(
         `Imported ${stamped.length} workout${stamped.length === 1 ? "" : "s"}, ${total} movement${
           total === 1 ? "" : "s"
-        }. ${demos}`,
+        }.${historyMessage} ${demos}`,
       );
     } catch (error) {
       setImportError(error instanceof Error ? error.message : "Could not read that file.");
